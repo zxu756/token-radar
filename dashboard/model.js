@@ -270,7 +270,9 @@
     const chain = farmChain(p.chains);
     const gasTx = finite(GAS[chain], 0.25);
     const firstGas = finite(GAS[p.chains[0]], 0.25);
-    const hold = iv.days === null ? 45 : iv.days < 180 ? 60 : iv.days < 365 ? 45 : 30;
+    // Older protocols get a shorter hold only when the fitted days-listed coefficient says odds rise with age.
+    const ageUp = (o.ageBeta || 0) > 0;
+    const hold = iv.days === null || !ageUp ? 45 : iv.days < 180 ? 60 : iv.days < 365 ? 45 : 30;
     const weeks = Math.floor(hold / 7);   // weekly actions all fall before the exit day
     const txs = 4 + weeks;
     const gas = gasTx * txs, bridge = chain === 'Ethereum' ? 4 : 2, cost = gas + bridge;   // cash the plan spends besides capital
@@ -305,7 +307,7 @@
       { day: on(0) + ', before depositing', text: risk + '. Then, each week, exit early if ' + p.name + "'s TVL falls below " + usd(p.tvl_usd * 0.75) + ' (a quarter under today) or it pauses withdrawals', cost: 'nothing; an early exit costs the last step\'s gas', time: '2 minutes now, then part of the weekly 10 minutes', usd: 0, min: 2 },
       { day: trend <= -5 ? on(0) + ' and ' + on(7) : on(0), text: action + '; ' + entry, cost: usd(capital) + ' of capital and about ' + usd(gasTx * 2) + ' of gas for approve and deposit', time: '15 minutes', usd: gasTx * 2, min: 15 },
       { day: on(7) + ' to ' + on(weeks * 7), text: 'Once a week for ' + weeks + ' weeks, ' + weekly + ' so the wallet shows activity in every weekly snapshot', cost: 'about ' + usd(gasTx * weeks) + ' of gas in all', time: '10 minutes a week', usd: gasTx * weeks, min: weeks * 10 },
-      { day: on(0) + ' to ' + on(hold), text: 'Keep the position for ' + hold + ' days' + (iv.days === null ? ' (listing date unknown, so a middle-length hold)' : ' (' + (hold === 30 ? 'a short' : hold === 45 ? 'a middle-length' : 'a long') + ' hold: ' + p.name + ' has gone ' + iv.days + ' days on DefiLlama with no token, and the fitted odds rise with age)') + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.ceil(hold / 14) * 5 },
+      { day: on(0) + ' to ' + on(hold), text: 'Keep the position for ' + hold + ' days' + (iv.days === null ? ' (listing date unknown, so a middle-length hold)' : !ageUp ? ' (a middle-length hold: in this fit the odds do not rise with days listed)' : ' (' + (hold === 30 ? 'a short' : hold === 45 ? 'a middle-length' : 'a long') + ' hold: ' + p.name + ' has gone ' + iv.days + ' days on DefiLlama with no token, and the fitted days-listed coefficient is +' + o.ageBeta.toFixed(2) + ', so odds rise with age)') + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.ceil(hold / 14) * 5 },
       { day: on(hold), text: 'Exit by withdrawing to the same wallet and back to ' + asset + '; keep a log of every transaction with dates for taxes and for a later claim', cost: 'about ' + usd(gasTx * 2) + ' of gas', time: '15 minutes', usd: gasTx * 2, min: 15 },
     ];
     // What the plan nets after gas and bridging if the token does launch, at the low end, the model value or the high end.
@@ -323,6 +325,7 @@
   function buildRadar(snap, opts) {
     const o = { userShare: USER_SHARE, hourly: HOURLY, asOf: snap.as_of, ...opts };
     const fit = fitPeers(snap.protocols, snap.as_of);
+    o.ageBeta = fit.odds.keep[1] ? fit.odds.beta[1 + (fit.odds.keep[0] ? 1 : 0)] : 0;   // the days-listed term's coefficient, if kept
     const watch = new Set(snap.watchlist);
     const rows = [], trading = [], recorded = [], aside = [];
     for (const p of snap.protocols) {
