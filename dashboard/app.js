@@ -55,7 +55,7 @@
   }
   const compared = () => S.cmp.split(',').filter((s) => BY_SLUG.has(s)).slice(0, 4);
   const toggleCmp = (s) => { const c = compared(); set({ cmp: (c.includes(s) ? c.filter((x) => x !== s) : [...c, s].slice(-4)).join(',') }); };
-  /** The rows on screen as a CSV file, downloaded from memory: no network. */
+  /** The rows on screen as CSV, built in memory. */
   function downloadCsv(rows) {
     const head = ['rank', 'slug', 'name', 'category', 'tvl_usd', 'change_7d', 'days_without_token', 'implied_value_usd', 'low_usd', 'high_usd', 'token_odds', 'verdict', 'farm_chain', 'capital_usd', 'expected_per_1k_usd', 'per_hour_usd'];
     const line = (r) => [r.rank, r.p.slug, r.p.name, r.p.category, r.p.tvl_usd, r.p.change_7d, r.iv.days, r.iv.value, r.iv.low, r.iv.high, r.iv.odds.toFixed(3), r.plan.verdict, r.plan.chain, r.plan.capital, r.plan.exp1k.toFixed(2), r.plan.perHour.toFixed(2)]
