@@ -241,10 +241,10 @@
   }
   const hit = (p) => !S.q || (p.name + ' ' + p.category).toLowerCase().includes(S.q.toLowerCase());
   function renderLive() {
-    const peers = R.fit.peers.filter(hit).sort((a, b) => b.mcap_usd - a.mcap_usd);
+    const peers = R.trading.filter(hit).sort((a, b) => b.mcap_usd - a.mcap_usd);
     const resid = (p) => p.mcap_usd / Math.exp(R.fit.a + R.fit.b * Math.log(p.tvl_usd));
     return '<h1>' + R.trading.length + ' protocols whose token already trades</h1><p class="lede">Kept off the board. The ' + R.fit.n + ' that are not exchanges are the peers the value curve is fitted on.</p>' +
-      simpleTable([['Protocol', (p) => '<b>' + esc(p.name) + '</b>'], ['Category', (p) => esc(p.category || '')], ['TVL', (p) => money(p.tvl_usd), 'r num'], ['Market cap', (p) => money(p.mcap_usd), 'r num'], ['Mcap / TVL', (p) => (p.mcap_usd / p.tvl_usd).toFixed(2) + '×', 'r num'], ['Cap against the fit', (p) => x1(resid(p)), 'r num']], peers) +
+      simpleTable([['Protocol', (p) => '<b>' + esc(p.name) + '</b>'], ['Category', (p) => esc(p.category || '')], ['TVL', (p) => money(p.tvl_usd), 'r num'], ['Market cap', (p) => money(p.mcap_usd), 'r num'], ['Mcap / TVL', (p) => (p.mcap_usd / p.tvl_usd).toFixed(2) + '×', 'r num'], ['Cap against the fit', (p) => (p.category === 'CEX' ? 'exchange, not fitted' : x1(resid(p))), 'r num']], peers) +
       '<p class="quiet">Another ' + R.recorded.length + ' record a CoinGecko id or symbol but no market cap: they are neither ranked nor fitted.</p>';
   }
   function renderAside() {

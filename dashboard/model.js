@@ -3,7 +3,8 @@
  *   launch TVL  = TVL x carry      carry = (1 + change_7d)^2 within 0.6..1.8: this week's growth for 4 more weeks
  *   if launched = e^a x launchTVL^b   Huber fit of ln(market cap) on ln(TVL) over the snapshot's trading peers
  *                 (x a category premium only if it lowers the held-out error; tested every run)
- *   odds        = logistic fit of "records a token" on TVL, days running, chains and a missing listing date
+ *   odds        = logistic fit of "records a token"; each candidate term (TVL, days with no token, chains,
+ *                 no listing date, 7-day growth, category) is kept only if it lifts the held-out AUC
  *   implied     = if launched x odds, so TVL, 7-day growth and time with no token all enter through fits
  * Every run tests the curve against one flat multiple (5-fold and walk-forward) and the odds (held-out AUC,
  * Brier), and refits both on bootstrap draws for rank ranges. No protocol is named here. */
