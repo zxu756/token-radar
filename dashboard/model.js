@@ -230,7 +230,7 @@
     return { days, carry: c, launchTvl, premium, ifLaunched, odds, value, low: Math.round(value * Math.exp(fit.low)), high: Math.round(value * Math.exp(fit.high)), peers: cat ? cat.n : 0 };
   }
 
-  /** The cheapest of the first three chains listed (DefiLlama lists the largest deployments first). */
+  /** The cheapest of the first three chains, in DefiLlama's order. */
   function farmChain(chains) {
     let best = chains[0] || 'its main chain';
     for (const c of chains.slice(0, 3)) if (finite(GAS[c], 0.25) < finite(GAS[best], 0.25)) best = c;
