@@ -41,7 +41,24 @@ const snapshot = JSON.parse(readFileSync(inputFile, 'utf8'));
 if (!Array.isArray(snapshot.protocols) || !Array.isArray(snapshot.watchlist)) fail('snapshot has no protocols or watchlist');
 
 const radar = Model.buildRadar(snapshot);
-const rows = Model.boardRows(radar);
+/** board.json's rows: the gate's fields first, then the model and the farm plan behind each value. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const rows = radar.rows.map((r: any) => ({
+  rank: r.rank, slug: r.p.slug, name: r.p.name, implied_value_usd: r.iv.value,
+  farm_steps: r.plan.steps.map(Model.stepText),
+  token_status: 'no token on record', watchlist: r.watch, category: r.p.category, chains: r.p.chains,
+  tvl_usd: r.p.tvl_usd, change_7d: r.p.change_7d, listed_at: r.p.listed_at, days_without_token: r.iv.days,
+  model: {
+    carry: +r.iv.carry.toFixed(4), retention: +r.iv.retention.toFixed(4), launch_tvl_usd: Math.round(r.iv.launchTvl),
+    curve: { a: +radar.fit.a.toFixed(4), b: +radar.fit.b.toFixed(4) }, category_premium: +r.iv.premium.toFixed(4), category_peers: r.iv.peers,
+    token_odds: +r.iv.odds.toFixed(4), low_usd: r.iv.low, high_usd: r.iv.high,
+  },
+  farm: {
+    verdict: r.plan.verdict, chain: r.plan.chain, capital_usd: r.plan.capital, gas_usd: +r.plan.gas.toFixed(2), hours: +r.plan.hours.toFixed(2),
+    hold_days: r.plan.hold, expected_per_1k_usd: +r.plan.exp1k.toFixed(2), per_hour_usd: +r.plan.perHour.toFixed(2),
+    capital_for_hourly_rate_usd: Math.round(r.plan.need), break_even_usd: Math.round(r.plan.breakEven),
+  },
+}));
 
 /** The gate's rows, checked here first: coverage, ranks 1..N, values never rising, farm step lengths. */
 function boardIssue(): string | null {

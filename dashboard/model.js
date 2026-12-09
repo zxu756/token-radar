@@ -1,7 +1,5 @@
-/* Token Radar model. One file, run twice: main.ts requires it to write board.json, and the page loads
- * it to rebuild the same board from the same snapshot, so every number on screen has this code behind it.
- *
- * Implied launch value of a protocol with no token on record:
+/* Token Radar model, run twice: main.ts requires it to write board.json, the page loads it to rebuild
+ * the same board, so every number on screen has this code behind it. Implied launch value:
  *   carry      = (1 + change_7d)^2, within 0.6..1.8      half of this week's TVL growth kept for 4 more weeks
  *   retention  = 0.7 + 0.3 x min(1, ln(1 + days/30) / ln(1 + 730/30))   TVL that stayed longer with no token
  *   launch TVL = TVL x carry x retention
@@ -43,7 +41,7 @@
 
   const finite = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
   const round = (v, step) => Math.round(v / step) * step;
-  const usd = (v) => (v > 0 && v < 10 ? '$' + v.toFixed(2) : '$' + Math.round(v).toLocaleString('en-US'));
+  const usd = (v) => (v >= 1e6 ? '$' + (v / 1e6).toFixed(1) + 'M' : v > 0 && v < 10 ? '$' + v.toFixed(2) : '$' + Math.round(v).toLocaleString('en-US'));
   const median = (v) => { const s = [...v].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
   function ageDays(asOf, listedAt) {
@@ -168,7 +166,8 @@
       const b = logistic(X.filter((_, i) => i % 5 !== k), y.filter((_, i) => i % 5 !== k));
       X.forEach((row, i) => { if (i % 5 === k) { held.push(dot(row, b)); lab.push(y[i]); } });
     }
-    return { beta, n: U.length, withToken: y.filter(Boolean).length, auc: auc(held, lab) };
+    const brier = held.reduce((s, z, i) => s + (sigmoid(z) - lab[i]) ** 2, 0) / held.length;   // 0.25 is a coin flip
+    return { beta, n: U.length, withToken: y.filter(Boolean).length, auc: auc(held, lab), brier, base: (lab.filter(Boolean).length / lab.length) * (1 - lab.filter(Boolean).length / lab.length) };
   }
 
   /** Peers, the fitted curve, its held-out test and the odds model, all from the snapshot. */
@@ -213,20 +212,23 @@
     return best;
   }
 
+  // Per family: the entry action, the weekly action, the asset, and the risk to size against.
   const ACTIONS = {
-    vault: (n, s, c) => ['Deposit ' + s + ' of USDC into ' + n + "'s largest USDC vault on " + c + ' and keep the vault shares in this wallet', 'top up the vault by a small amount', 'USDC'],
-    lending: (n, s, c) => ['Supply ' + s + ' of USDC to ' + n + ' on ' + c + ', then borrow a small amount of another asset (under 25% of the supply) so the wallet shows both sides', 'repay or extend the borrow once', 'USDC'],
-    dex: (n, s, c) => ['Add ' + s + ' to a stablecoin pair on ' + n + ' (' + c + ') to keep price risk low, then make one swap through its router', 'make one swap through ' + n + "'s router", 'USDC'],
-    trade: (n, s, c) => ['Deposit ' + s + ' of USDC as margin on ' + n + ' (' + c + ') and open one position at 1x leverage using under 10% of the margin', 'open and close one small position', 'USDC'],
-    rwa: (n, s, c) => ['Mint or buy ' + s + ' of ' + n + "'s yield asset on " + c + ' and hold it in this wallet; moving it through an exchange can break eligibility', 'claim or compound the yield once', 'USDC'],
-    btc: (n, s, c) => ['Deposit ' + s + ' of BTC (or its wrapped form on ' + c + ') into ' + n + ' and keep the receipt token in this wallet', 'check the receipt token is still accruing', 'BTC'],
-    stake: (n, s, c) => ['Stake ' + s + ' of the staking asset through ' + n + ' on ' + c + ' and keep the receipt token in this wallet', 'check the stake is still active', 'the staking asset'],
-    chain: (n, s, c) => ['Bridge ' + s + ' to ' + n + ' through its canonical bridge and use two of its native apps (one swap, one deposit)', 'make one transaction on a native app', 'USDC'],
-    other: (n, s, c) => ['Deposit ' + s + ' of USDC into ' + n + ' on ' + c + ' and keep the position open', 'make one deposit or claim', 'USDC'],
+    vault: (n, s, c) => ['Deposit ' + s + ' of USDC into ' + n + "'s largest USDC vault on " + c + ' and keep the vault shares in this wallet', 'top up the vault by a small amount', 'USDC', 'Curator vaults can queue withdrawals for days, so keep the gas money and any buffer outside the vault'],
+    lending: (n, s, c) => ['Supply ' + s + ' of USDC to ' + n + ' on ' + c + ', then borrow a small amount of another asset (under 25% of the supply) so the wallet shows both sides', 'repay or extend the borrow once', 'USDC', 'At 25% loan-to-value the borrowed asset must rise about 3x before liquidation; repay the borrow before you withdraw'],
+    dex: (n, s, c) => ['Add ' + s + ' to a stablecoin pair on ' + n + ' (' + c + ') to keep price risk low, then make one swap through its router', 'make one swap through ' + n + "'s router", 'USDC', 'A stable pair loses little to impermanent loss unless a coin leaves its peg; exit if either side trades under $0.99'],
+    trade: (n, s, c) => ['Deposit ' + s + ' of USDC as margin on ' + n + ' (' + c + ') and open one position at 1x leverage using under 10% of the margin', 'open and close one small position', 'USDC', 'An open position pays funding of roughly 0.01% to 0.1% a day, so close each one the same day and keep the rest of the margin idle'],
+    rwa: (n, s, c) => ['Mint or buy ' + s + ' of ' + n + "'s yield asset on " + c + ' and hold it in this wallet; moving it through an exchange can break eligibility', 'claim or compound the yield once', 'USDC', 'Check the redemption window and any identity check before minting: some yield assets redeem only weekly'],
+    btc: (n, s, c) => ['Deposit ' + s + ' of BTC (or its wrapped form on ' + c + ') into ' + n + ' and keep the receipt token in this wallet', 'check the receipt token is still accruing', 'BTC', 'Wrapped BTC adds a custodian or bridge on top of the protocol, so farm only BTC you would hold anyway'],
+    stake: (n, s, c) => ['Stake ' + s + ' of the staking asset through ' + n + ' on ' + c + ' and keep the receipt token in this wallet', 'check the stake is still active', 'the staking asset', 'Unstaking can take days or weeks, so stake only what you will not need back early'],
+    chain: (n, s, c) => ['Bridge ' + s + ' to ' + n + ' through its canonical bridge and use two of its native apps (one swap, one deposit)', 'make one transaction on a native app', 'USDC', 'Withdrawing over a canonical bridge can take hours or days, so start the exit early'],
+    other: (n, s, c) => ['Deposit ' + s + ' of USDC into ' + n + ' on ' + c + ' and keep the position open', 'make one deposit or claim', 'USDC', 'Read its docs for lockups or withdrawal fees before depositing'],
   };
 
-  /** A farm plan from the protocol's own record and the model: chain, size, gas, hours and what it pays an hour. */
-  function farmPlan(p, iv) {
+  /** A farm plan from the protocol's own record and the model: chain, size, gas, hours and what it pays an hour.
+   *  `o` holds the two assumptions a reader may change in the page: the user share and the hourly rate. */
+  function farmPlan(p, iv, o) {
+    const USER_SHARE = o.userShare, HOURLY = o.hourly;
     const fam = family(p.category);
     const chain = farmChain(p.chains);
     const gasTx = finite(GAS[chain], 0.25);
@@ -244,11 +246,9 @@
     const ev = (exp1k * capital) / 1000;
     const perHour = (ev - gas) / hours;
     const verdict = need <= 5000 ? 'Farm' : need <= 25000 ? 'Size up' : 'Watch';
-    const why = verdict === 'Farm' ? 'pays $' + HOURLY + ' an hour with ' + usd(need) + ' or less'
-      : verdict === 'Size up' ? 'pays $' + HOURLY + ' an hour only from about ' + usd(need) + ', so farm it with a larger wallet'
-      : 'needs about ' + usd(need) + ' to pay $' + HOURLY + ' an hour, so watch it and enter only with funds already on ' + chain;
+    const why = 'pays $' + HOURLY + ' an hour from ' + usd(need) + (verdict === 'Farm' ? '' : verdict === 'Size up' ? ', so use a larger wallet' : ', so enter only with funds already on ' + chain);
     const boostApr = (exp1k / 10) * (365 / hold);
-    const [action, weekly, asset] = ACTIONS[fam](p.name, usd(capital), chain);
+    const [action, weekly, asset, risk] = ACTIONS[fam](p.name, usd(capital), chain);
     const route = chain === p.chains[0] || p.chains.length < 2
       ? 'Get ' + usd(capital) + ' of ' + asset + ' onto ' + chain + ', straight from an exchange that withdraws there or over a bridge'
       : 'Farm on ' + chain + ', not ' + p.chains[0] + ': ' + p.name + ' runs on both and a transaction costs about $' + gasTx + ' here against $' + firstGas + ' there. Move ' + usd(capital) + ' of ' + asset + ' to ' + chain;
@@ -261,6 +261,7 @@
       { text: route, cost: chain === 'Ethereum' ? 'about $4 if bridged, nothing when withdrawn there directly' : 'about $1 to $3 if bridged, nothing when withdrawn there directly', time: '10 minutes' },
       { text: action + '; ' + entry, cost: usd(capital) + ' of capital and about ' + usd(gasTx * 2) + ' of gas for approve and deposit', time: '15 minutes' },
       { text: 'Once a week for ' + weeks + ' weeks, ' + weekly + ' so the wallet shows activity in every weekly snapshot', cost: 'about ' + usd(gasTx * weeks) + ' of gas in all', time: '10 minutes a week' },
+      { text: risk + '. Exit early if ' + p.name + "'s TVL falls below " + usd(p.tvl_usd * 0.75) + ' (a quarter under today) or it pauses withdrawals', cost: 'nothing to watch; the exit costs the gas in the last step', time: '2 minutes a week, with the weekly action' },
       { text: 'Keep the position for ' + hold + ' days' + (iv.days === null ? ' (listing date unknown)' : ', since ' + p.name + ' has run ' + iv.days + ' days with no token on record') + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: hold + ' days, 5 minutes a fortnight' },
       { text: 'Economics: at ' + usd(iv.value) + ' implied value, a ' + USER_SHARE * 100 + '% user share and ' + Math.round(iv.odds * 100) + '% token odds, each $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches), so ' + usd(capital) + ' over ' + hours.toFixed(1) + ' hours of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(gas) + ' of gas. ' + verdict + ': ' + why, cost: 'break-even deposit ' + usd(breakEven), time: '2 minutes to recheck when TVL moves' },
       { text: 'Exit by withdrawing to the same wallet and back to ' + asset + '; keep a log of every transaction with dates for taxes and for a later claim', cost: 'about ' + usd(gasTx * 2) + ' of gas', time: '15 minutes' },
@@ -275,7 +276,8 @@
   }
 
   /** The whole radar from the snapshot: ranked rows, trading peers, recorded tokens and the set-aside list. */
-  function buildRadar(snap) {
+  function buildRadar(snap, opts) {
+    const o = { userShare: USER_SHARE, hourly: HOURLY, ...opts };
     const fit = fitPeers(snap.protocols, snap.as_of);
     const watch = new Set(snap.watchlist);
     const rows = [], trading = [], recorded = [], aside = [];
@@ -286,26 +288,11 @@
       const reason = watch.has(p.slug) ? null : setAsideReason(p);
       if (reason) { aside.push({ p, reason }); continue; }
       const iv = impliedValue(p, fit, snap.as_of);
-      rows.push({ p, iv, plan: farmPlan(p, iv), watch: watch.has(p.slug), above: p.tvl_usd >= snap.floor_usd });
+      rows.push({ p, iv, plan: farmPlan(p, iv, o), watch: watch.has(p.slug), above: p.tvl_usd >= snap.floor_usd });
     }
     rows.sort((u, v) => v.iv.value - u.iv.value || (u.p.slug < v.p.slug ? -1 : 1));
     rows.forEach((r, i) => { r.rank = i + 1; });
-    return { as_of: snap.as_of, source: snap.source, floor: snap.floor_usd, total: snap.protocols.length, watchlist: snap.watchlist.length, fit, rows, trading, recorded, aside, userShare: USER_SHARE, hourly: HOURLY };
-  }
-
-  /** board.json's rows: the gate's fields first, then the model and the plan behind them. */
-  function boardRows(radar) {
-    return radar.rows.map((r) => ({
-      rank: r.rank, slug: r.p.slug, name: r.p.name, implied_value_usd: r.iv.value,
-      farm_steps: r.plan.steps.map(stepText),
-      token_status: 'no token on record', watchlist: r.watch, category: r.p.category, chains: r.p.chains,
-      tvl_usd: r.p.tvl_usd, change_7d: r.p.change_7d, listed_at: r.p.listed_at, days_without_token: r.iv.days,
-      model: { carry: +r.iv.carry.toFixed(4), retention: +r.iv.retention.toFixed(4), launch_tvl_usd: Math.round(r.iv.launchTvl),
-        curve: { a: +radar.fit.a.toFixed(4), b: +radar.fit.b.toFixed(4) }, category_premium: +r.iv.premium.toFixed(4), category_peers: r.iv.peers,
-        token_odds: +r.iv.odds.toFixed(4), low_usd: r.iv.low, high_usd: r.iv.high },
-      farm: { verdict: r.plan.verdict, chain: r.plan.chain, capital_usd: r.plan.capital, gas_usd: +r.plan.gas.toFixed(2), hours: +r.plan.hours.toFixed(2), hold_days: r.plan.hold,
-        expected_per_1k_usd: +r.plan.exp1k.toFixed(2), per_hour_usd: +r.plan.perHour.toFixed(2), capital_for_25_an_hour_usd: Math.round(r.plan.need), break_even_usd: Math.round(r.plan.breakEven) },
-    }));
+    return { as_of: snap.as_of, source: snap.source, floor: snap.floor_usd, total: snap.protocols.length, watchlist: snap.watchlist.length, fit, rows, trading, recorded, aside, userShare: o.userShare, hourly: o.hourly, defaults: { userShare: USER_SHARE, hourly: HOURLY } };
   }
 
   /** FNV-1a over rank, slug and value: the page shows it beside the one main.ts wrote into data.js. */
@@ -316,5 +303,5 @@
     return h.toString(16).padStart(8, '0');
   }
 
-  return { buildRadar, boardRows, checksum, stepText, usd };
+  return { buildRadar, checksum, stepText, usd };
 });
