@@ -256,17 +256,21 @@
     const entry = trend <= -5 ? 'TVL fell ' + Math.abs(trend).toFixed(1) + '% this week, so enter in two halves a week apart'
       : trend >= 5 ? 'TVL grew ' + trend.toFixed(1) + '% this week, so enter now while the pool is still small'
       : 'TVL held steady this week, so one entry is enough';
+    const bridge = chain === 'Ethereum' ? 4 : 2;
+    // A dated timeline: each step with its day, the cash it spends besides capital (usd) and your minutes (min).
     const steps = [
-      { text: 'Open a fresh wallet for ' + p.name + ' and fund it with only this plan: ' + usd(capital) + ' plus about ' + usd(gas) + ' of gas for ' + txs + ' transactions', cost: 'nothing to create', time: '5 minutes' },
-      { text: route, cost: chain === 'Ethereum' ? 'about $4 if bridged, nothing when withdrawn there directly' : 'about $1 to $3 if bridged, nothing when withdrawn there directly', time: '10 minutes' },
-      { text: action + '; ' + entry, cost: usd(capital) + ' of capital and about ' + usd(gasTx * 2) + ' of gas for approve and deposit', time: '15 minutes' },
-      { text: 'Once a week for ' + weeks + ' weeks, ' + weekly + ' so the wallet shows activity in every weekly snapshot', cost: 'about ' + usd(gasTx * weeks) + ' of gas in all', time: '10 minutes a week' },
-      { text: risk + '. Exit early if ' + p.name + "'s TVL falls below " + usd(p.tvl_usd * 0.75) + ' (a quarter under today) or it pauses withdrawals', cost: 'nothing to watch; the exit costs the gas in the last step', time: '2 minutes a week, with the weekly action' },
-      { text: 'Keep the position for ' + hold + ' days' + (iv.days === null ? ' (listing date unknown)' : ', since ' + p.name + ' has run ' + iv.days + ' days with no token on record') + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: hold + ' days, 5 minutes a fortnight' },
-      { text: 'Economics: at ' + usd(iv.value) + ' implied value, a ' + USER_SHARE * 100 + '% user share and ' + Math.round(iv.odds * 100) + '% token odds, each $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches), so ' + usd(capital) + ' over ' + hours.toFixed(1) + ' hours of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(gas) + ' of gas. ' + verdict + ': ' + why, cost: 'break-even deposit ' + usd(breakEven), time: '2 minutes to recheck when TVL moves' },
-      { text: 'Exit by withdrawing to the same wallet and back to ' + asset + '; keep a log of every transaction with dates for taxes and for a later claim', cost: 'about ' + usd(gasTx * 2) + ' of gas', time: '15 minutes' },
+      { day: 'Day 0, first', text: 'Check the economics: at ' + usd(iv.value) + ' implied value, a ' + USER_SHARE * 100 + '% user share and ' + Math.round(iv.odds * 100) + '% token odds, each $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches), so ' + usd(capital) + ' over ' + hours.toFixed(1) + ' hours of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(gas) + ' of gas. ' + verdict + ': ' + why, cost: 'break-even deposit ' + usd(breakEven), time: '2 minutes', usd: 0, min: 2 },
+      { day: 'Day 0', text: 'Open a fresh wallet for ' + p.name + ' and fund it with only this plan: ' + usd(capital) + ' plus about ' + usd(gas) + ' of gas for ' + txs + ' transactions', cost: 'nothing to create', time: '5 minutes', usd: 0, min: 5 },
+      { day: 'Day 0', text: route, cost: 'about $' + bridge + ' if bridged, nothing when an exchange withdraws there directly', time: '10 minutes', usd: bridge, min: 10 },
+      { day: trend <= -5 ? 'Days 0 and 7' : 'Day 0', text: action + '; ' + entry, cost: usd(capital) + ' of capital and about ' + usd(gasTx * 2) + ' of gas for approve and deposit', time: '15 minutes', usd: gasTx * 2, min: 15 },
+      { day: 'Days 7 to ' + weeks * 7, text: 'Once a week for ' + weeks + ' weeks, ' + weekly + ' so the wallet shows activity in every weekly snapshot', cost: 'about ' + usd(gasTx * weeks) + ' of gas in all', time: '10 minutes a week', usd: gasTx * weeks, min: weeks * 10 },
+      { day: 'Every week', text: risk + '. Exit early if ' + p.name + "'s TVL falls below " + usd(p.tvl_usd * 0.75) + ' (a quarter under today) or it pauses withdrawals', cost: 'nothing; an early exit costs the last step\'s gas', time: 'part of the weekly 10 minutes', usd: 0, min: 0 },
+      { day: 'Days 0 to ' + hold, text: 'Keep the position for ' + hold + ' days' + (iv.days === null ? ' (listing date unknown)' : ', since ' + p.name + ' has run ' + iv.days + ' days with no token on record') + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.ceil(hold / 14) * 5 },
+      { day: 'Day ' + hold, text: 'Exit by withdrawing to the same wallet and back to ' + asset + '; keep a log of every transaction with dates for taxes and for a later claim', cost: 'about ' + usd(gasTx * 2) + ' of gas', time: '15 minutes', usd: gasTx * 2, min: 15 },
     ];
-    return { family: fam, chain, gasTx, hold, weeks, txs, gas, hours, per1k, exp1k, boostApr, breakEven, need, capital, ev, perHour, verdict, why, steps };
+    // What the plan nets after gas if the token launches at the low end, the model value or the high end.
+    const scenarios = [iv.low, iv.value, iv.high].map((v) => (ev * v) / iv.value - gas);
+    return { family: fam, chain, gasTx, hold, weeks, txs, gas, hours, per1k, exp1k, boostApr, breakEven, need, capital, ev, perHour, verdict, why, steps, scenarios };
   }
 
   /** A step as one board.json string: action, then cost and time; always 20..600 characters. */

@@ -10,7 +10,7 @@ A token launch radar: it reads a sealed DefiLlama snapshot of 758 protocols, ran
 - **Token odds.** A logistic model of which protocols record a token (size, age, chains, a missing listing date, 7-day growth), held-out AUC 0.77 and Brier 0.196 against 0.247 for a constant guess. The odds weigh each farm plan's payoff and never move a rank.
 - **A page to work with.** Sort and filter the board, open any protocol's derivation and plan, compare up to four side by side, change the plan assumptions (user share, the value of your hour) and download the view as CSV. Every view is a link.
 - **Every protocol accounted for.** Ranked (no token on record), trading, token recorded without a market cap, or set aside by the watchlist rule (exchanges, staked or bridged products, versioned deployments). All 40 watchlist protocols are on the board.
-- **Farm plans with numbers.** The cheapest of a protocol's main chains, gas per transaction, hours of work, a hold by age, the expected value per $1,000 held at a stated 10% user share, and the deposit that pays $25 an hour: Farm, Size up or Watch.
+- **Farm plans with numbers.** A dated 30 to 60 day timeline of eight steps, each with its cash cost and your minutes, on the cheapest of a protocol's main chains: the expected value per $1,000 held at a stated 10% user share, the deposit that pays $25 an hour (Farm, Size up or Watch), the risk to size against with an exit trigger, and the net payoff if the token launches at the low end, the model value or the high end.
 - **One model, run twice.** `dashboard/model.js` writes `board.json` from `main.ts` and rebuilds the same board in the page, which shows a checksum against `board.json`.
 
 ## Run it

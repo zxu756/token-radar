@@ -12,11 +12,11 @@ MAKEFUN_OUTPUT_DIR=out node main.ts --input "$snapshot" >/dev/null 2>&1 || true
 page="file://$(pwd)/out/dashboard/index.html"
 shoot() {
   "$chrome" --headless=new --disable-gpu --hide-scrollbars --no-first-run --no-default-browser-check \
-    --user-data-dir="$profile" --window-size=1440,1080 --virtual-time-budget=6000 \
+    --user-data-dir="$profile" --window-size="1440,${3:-1080}" --virtual-time-budget=6000 \
     --screenshot="screenshots/$1" "$page$2" >/dev/null 2>&1
 }
 shoot 1-board.png ''
-shoot 2-detail.png '#p=onre'
+shoot 2-detail.png '#p=onre' 1440
 shoot 3-filtered.png '#chain=Solana&sort=per1k&dir=desc'
 shoot 4-compare.png '#tab=compare&cmp=onre,veda,polymarket-international,usdd'
 rm -rf "$profile"
