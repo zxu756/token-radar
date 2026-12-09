@@ -1,5 +1,5 @@
-/* Token Radar page: rebuilds board.json's board with model.js, then draws the scope, the fit, the board,
- * the detail drawer, compare, pins, keys and the sandbox. State lives in the URL hash, so every view is a link. */
+/* Token Radar page: rebuilds board.json's board with model.js and draws every view from it.
+ * State lives in the URL hash, so every view is a link. */
 (function () {
   'use strict';
   const M = window.RadarModel;
@@ -105,7 +105,7 @@
   function renderBar() {
     $('meta').innerHTML =
       '<div><dt>Snapshot</dt><dd>' + esc(R.as_of) + '</dd></div><div><dt>Source</dt><dd>DefiLlama protocols, ' + R.total + ' tracked</dd></div>' +
-      '<div><dt>Board check</dt><dd class="' + (SUM === window.BOARD_CHECKSUM ? 'ok">Matches board.json (' : 'down">Differs from board.json (') + SUM + ')</dd></div>';
+      '<div><dt>Board check, defaults</dt><dd class="' + (SUM === window.BOARD_CHECKSUM ? 'ok">Matches board.json (' : 'down">Differs from board.json (') + SUM + ')</dd></div>';
     const tabs = [['board', 'Pre-token board'], ['compare', 'Compare ' + (compared().length || '')], ['live', 'Live tokens'], ['aside', 'Set aside']];
     $('tabs').innerHTML = tabs.map(([k, t]) => '<button role="tab" data-tab="' + k + '" aria-selected="' + (S.tab === k) + '">' + t + '</button>').join('');
   }
@@ -205,7 +205,7 @@
   const verdictChip = (pl) => '<span class="verdict v' + VERDICTS.indexOf(pl.verdict) + '">' + pl.verdict + '</span><div class="psub nw">' + esc(pl.chain) + ', ' + (pl.verdict === 'Watch' ? 'needs ' + M.usd(pl.need) : M.usd(pl.capital)) + '</div>';
   /** The evidence strip: each claim the board makes, checked in this page on every load. */
   function evidence(watch) {
-    const lens = R.rows.flatMap((r) => r.plan.steps.map((s) => M.stepText(s).length));
+    const lens = R.rows.flatMap((r) => r.plan.steps.map((s) => M.stepFull(s).length));
     const gate = R.rows.length >= 100 && watch === R.watchlist && R.rows.every((r, i) => r.rank === i + 1 && (!i || r.iv.value <= R.rows[i - 1].iv.value)) && Math.min(...lens) >= 20 && Math.max(...lens) <= 600;
     const item = (ok, b, t) => '<li class="' + (ok ? 'ok' : 'down') + '"><b>' + b + '</b> ' + t + '</li>';
     return '<ul class="strip">' + item(watch === R.watchlist, watch + '/' + R.watchlist, 'watchlist') + item(R.rows.length + R.trading.length + R.recorded.length + R.aside.length === R.total, R.total, 'accounted for') +
@@ -258,7 +258,7 @@
   }
   function renderAside() {
     const list = R.aside.filter((x) => hit(x.p)).sort((a, b) => b.p.tvl_usd - a.p.tvl_usd);
-    return '<h1>' + R.aside.length + ' tokenless protocols set aside</h1><p class="lede">No token on record, but the watchlist rule excludes their kind at any size (exchanges, staked or bridged products, versioned deployments), so the board lists them here with the reason.</p>' +
+    return '<h1>' + R.aside.length + ' tokenless protocols set aside</h1><p class="lede">No token on record, but the watchlist rule excludes their kind at any size (exchanges, staked or bridged products, versioned deployments).</p>' +
       simpleTable([['Protocol', (x) => '<b>' + esc(x.p.name) + '</b>'], ['Category', (x) => esc(x.p.category || '')], ['TVL', (x) => money(x.p.tvl_usd), 'r num'], ['Reason', (x) => esc(x.reason)]], list);
   }
 
@@ -283,7 +283,7 @@
       '<div><dt>Expected per $1,000</dt><dd class="num">' + M.usd(pl.exp1k) + ' (' + pl.boostApr.toFixed(1) + '% a yr)</dd></div></dl>' +
       '<p>' + verdictChip(pl).split('<div')[0] + ' ' + esc(pl.why[0].toUpperCase() + pl.why.slice(1)) + '. If it launches at ' + [iv.low, iv.value, iv.high].map((v) => money(iv.ifLaunched * v / iv.value)).join(' / ') + ' (the if-launched value and its middle-half band), the plan nets <b class="num">' + pl.scenarios.map((v) => (v < 0 ? '−' : '') + M.usd(Math.abs(v))).join(' / ') + '</b> after gas and bridging.</p>' +
       '<h3>Timeline: ' + pl.hold + ' days from the snapshot day</h3><table class="mini plan"><thead><tr><th>When</th><th>Step</th><th class="r">Cash</th><th class="r">Time</th></tr></thead><tbody>' +
-      pl.steps.map((s, i) => '<tr><td class="num">' + esc(s.day) + '</td><td><b>' + (i + 1) + '.</b> ' + esc(s.text) + '.<div class="psub">' + esc(s.cost) + '; ' + esc(s.time) + '</div></td><td class="r num">' + (s.usd ? M.usd(s.usd) : '–') + '</td><td class="r num">' + (s.min ? s.min + ' min' : '–') + '</td></tr>').join('') +
+      pl.steps.map((s, i) => '<tr><td class="num">' + esc(s.day) + '</td><td><b>' + (i + 1) + '.</b> ' + esc(s.text) + '.<div class="psub">' + esc(s.cost) + (s.time === s.min + ' minutes' ? '' : '; ' + esc(s.time)) + '</div></td><td class="r num">' + (s.usd ? M.usd(s.usd) : '–') + '</td><td class="r num">' + (s.min ? s.min + ' min' : '–') + '</td></tr>').join('') +
       '<tr><td></td><td><b>Total</b>, with ' + M.usd(pl.capital) + ' deployed for ' + pl.hold + ' days</td><td class="r num"><b>' + M.usd(pl.steps.reduce((t, s) => t + s.usd, 0)) + '</b></td><td class="r num"><b>' + Math.round(pl.hours * 60) + ' min</b></td></tr></tbody></table>';
   }
 
