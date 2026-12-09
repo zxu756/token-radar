@@ -1,6 +1,6 @@
 /* Token Radar model, run twice: main.ts requires it to write board.json, the page loads it to rebuild
  * the same board, so every number on screen has this code behind it. Implied launch value:
- *   launch TVL  = TVL x carry      carry = (1 + change_7d)^2 within 0.6..1.8: half this week's growth for 4 more weeks
+ *   launch TVL  = TVL x carry      carry = (1 + change_7d / 100)^2 within 0.6..1.8: half this week's growth for 4 more weeks
  *   if launched = e^a x launchTVL^b   Huber fit of ln(market cap) on ln(TVL) over the snapshot's trading peers
  *                 (x a category premium only if it lowers the held-out error; tested every run)
  *   odds        = logistic fit of "records a token"; each candidate term (TVL, days with no token, chains,
@@ -305,7 +305,7 @@
       { day: on(0) + ' to ' + on(hold), text: 'Keep the position for ' + hold + ' days' + (iv.days === null ? ' (listing date unknown)' : ', since ' + p.name + ' has run ' + iv.days + ' days with no token on record') + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.ceil(hold / 14) * 5 },
       { day: on(hold), text: 'Exit by withdrawing to the same wallet and back to ' + asset + '; keep a log of every transaction with dates for taxes and for a later claim', cost: 'about ' + usd(gasTx * 2) + ' of gas', time: '15 minutes', usd: gasTx * 2, min: 15 },
     ];
-    // What the plan nets after gas if the token launches at the low end, the model value or the high end.
+    // What the plan nets after gas and bridging if the token launches at the low end, the model value or the high end.
     const scenarios = [iv.low, iv.value, iv.high].map((v) => (ev * v) / iv.value - cost);
     return { family: fam, chain, gasTx, hold, weeks, txs, gas, hours, per1k, exp1k, boostApr, breakEven, need, capital, ev, perHour, verdict, why, steps, scenarios };
   }
