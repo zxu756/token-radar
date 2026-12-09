@@ -3,7 +3,8 @@
  *   odds        = logistic fit of "records a token", on the odds terms that pass the same two tests
  *   implied     = if launched x odds; its bands are quantiles of held-out errors, checked on peers they were built without
  * A term stays only if it lowers the error both 5-fold and walk-forward (fit on the peers DefiLlama listed first, test
- * on the newer); each list ends with a placebo. Bootstrap refits give rank ranges. No protocol is named. */
+ * on the newer); each list ends with a placebo. Bootstrap refits give rank ranges. No protocol is named; exchanges
+ * are set aside by name, as the watchlist rule says. */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
