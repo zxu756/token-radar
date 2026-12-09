@@ -5,7 +5,7 @@
  *                 (x a category premium only if it lowers the held-out error; tested every run)
  *   odds        = logistic fit of "records a token"; each candidate term (TVL, days listed, chains,
  *                 no listing date, 7-day growth, category) is kept only if it lifts the held-out AUC
- *   implied     = if launched x odds, so TVL, 7-day growth and time listed with no token all enter through fits
+ *   implied     = if launched x odds, so TVL enters through both fits, 7-day growth through carry and the odds, time listed through the odds
  * Every run tests the curve against one flat multiple (5-fold and walk-forward) and the odds (held-out AUC,
  * Brier), and refits both on bootstrap draws for rank ranges. No protocol is named; exchanges are set aside by name. */
 (function (root, factory) {
@@ -144,7 +144,7 @@
     scores.forEach((s, i) => { if (!labels[i]) return; scores.forEach((t, j) => { if (labels[j]) return; pairs++; hit += s > t ? 1 : s === t ? 0.5 : 0; }); });
     return pairs ? hit / pairs : 0.5;
   }
-  /** Fitted on every protocol the watchlist rule admits (exchanges and staked or bridged products left out). */
+  /** Fitted on every protocol the watchlist rule admits. */
   function fitOdds(protocols, asOf) {
     const U = protocols.filter((p) => p.tvl_usd > 0 && setAsideReason(p) === null);
     const y = U.map((p) => (tokenStatus(p) === 'none' ? 0 : 1)), days = U.map((p) => ageDays(asOf, p.listed_at));
@@ -165,7 +165,7 @@
     return { beta: logistic(X, y), keep, cats, terms, full: all.auc, X, y, n: U.length, withToken: y.filter(Boolean).length, auc: fin.auc, brier: fin.brier, base: share * (1 - share),
       noDate: [y.filter((t, i) => t && days[i] === null).length, days.filter((d) => d === null).length] };
   }
-  /** Each category's token rate in `rows`, pulled toward the overall rate by two pseudo-protocols, as log-odds. */
+  /** Each category's token rate, shrunk toward the overall rate by two pseudo-protocols, as log-odds. */
   function catRates(rows, ys) {
     const base = ys.reduce((s, v) => s + v, 0) / ys.length, c = {}, out = { _: Math.log(base / (1 - base)) };
     rows.forEach((p, i) => { const e = c[p.category] || (c[p.category] = [0, 0]); e[0] += ys[i]; e[1]++; });
@@ -216,7 +216,7 @@
 
   /** This week's TVL growth compounded for two more weeks: the TVL a launch would meet. */
   const carry = (change7d) => Math.min(1.8, Math.max(0.6, (1 + finite(change7d, 0) / 100) ** 2));
-  /** ln of the value if the token launched: the fitted curve read at the launch TVL, plus any category premium. */
+  /** ln value if launched: the curve at the launch TVL, plus any category premium. */
   const logIfLaunched = (m, p, launchTvl, use) => m.a + m.b * Math.log(launchTvl) + catPremium(m, p.category, use);
 
   /** Implied value = value if it launches x the fitted odds that a protocol like it records a token. */
@@ -237,7 +237,7 @@
     return best;
   }
 
-  // Per family: the entry action, the weekly action, the asset, and the risk to size against.
+  // Per family: entry action, weekly action, asset, risk.
   const ACTIONS = {
     vault: (n, s, c) => ['Deposit ' + s + ' of USDC into ' + n + "'s largest USDC vault on " + c + ' and keep the vault shares in this wallet', 'top up the vault by a small amount', 'USDC', 'Curator vaults can queue withdrawals for days, so keep the gas money and any buffer outside the vault'],
     lending: (n, s, c) => ['Supply ' + s + ' of USDC to ' + n + ' on ' + c + ', then borrow a small amount of another asset (under 25% of the supply) so the wallet shows both sides', 'repay or extend the borrow once', 'USDC', 'At 25% loan-to-value the borrowed asset must rise about 3x before liquidation; repay the borrow before you withdraw'],
@@ -284,22 +284,22 @@
     const [action, weekly, asset, risk] = ACTIONS[fam](p.name, usd(capital), chain).map((t) => (chain === 'Bitcoin' ? t.replace(/USDC/g, 'BTC') : t));
     const route = chain === p.chains[0] || p.chains.length < 2
       ? 'Get ' + usd(capital) + ' of ' + asset + ' onto ' + chain + (p.chains.length > 1 ? ' (the cheapest of its first ' + Math.min(3, p.chains.length) + ' listed chains)' : '') + ', straight from an exchange that withdraws there or over a bridge'
-      : 'Farm on ' + chain + ', not ' + p.chains[0] + ': ' + p.name + ' runs on both and a transaction costs about $' + gasTx + ' here against $' + firstGas + ' there. Move ' + usd(capital) + ' of ' + asset + ' to ' + chain;
+      : 'Farm on ' + chain + ', not ' + p.chains[0] + ': ' + p.name + ' runs on both and a transaction costs about $' + gasTx + ' here against $' + firstGas + ' there. Check that its app offers a pool on ' + chain + ', then move ' + usd(capital) + ' of ' + asset + ' there';
     const trend = finite(p.change_7d, 0);
     const entry = trend <= -5 ? 'TVL fell ' + Math.abs(trend).toFixed(1) + '% this week, so enter in two halves a week apart'
       : trend >= 5 ? 'TVL grew ' + trend.toFixed(1) + '% this week, so enter now while the pool is still small'
       : 'TVL held steady this week, so one entry is enough';
-    // Calendar dates counted from the snapshot day, which is day 0 of every plan.
+    // Calendar dates from the snapshot day (day 0).
     const on = (n) => { const d = new Date(Date.parse(o.asOf + 'T00:00:00Z') + n * DAY); return 'JanFebMarAprMayJunJulAugSepOctNovDec'.substr(d.getUTCMonth() * 3, 3) + ' ' + d.getUTCDate(); };
     // A dated timeline: each step's day, cash besides capital (usd) and minutes (min).
     const steps = [
-      { day: on(0) + ', first', text: 'Check the economics: at ' + usd(iv.value) + ' implied value (' + usd(iv.ifLaunched) + ' if it launches, at ' + Math.round(iv.odds * 100) + '% odds) and a ' + USER_SHARE * 100 + '% user share, each $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches), so ' + usd(capital) + ' over ' + Math.round(hours * 60) + ' minutes of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(cost) + ' of gas and bridging. Verdict ' + verdict + ': ' + why, cost: 'nothing; the break-even deposit is ' + usd(breakEven), time: '2 minutes', usd: 0, min: 2 },
+      { day: on(0) + ', first', text: 'Check the economics: at ' + usd(iv.value) + ' implied value (' + usd(iv.ifLaunched) + ' if it launches, at ' + Math.round(iv.odds * 100) + '% odds) and a ' + Math.round(USER_SHARE * 1000) / 10 + '% user share, each $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches), so ' + usd(capital) + ' over ' + Math.round(hours * 60) + ' minutes of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(cost) + ' of gas and bridging. Verdict ' + verdict + ': ' + why, cost: 'nothing; the break-even deposit is ' + usd(breakEven), time: '2 minutes', usd: 0, min: 2 },
       { day: on(0), text: 'Open a fresh wallet for ' + p.name + ' and fund it with only this plan: ' + usd(capital) + ' plus about ' + usd(gas) + ' of gas for ' + txs + ' transactions', cost: 'nothing to create', time: '5 minutes', usd: 0, min: 5 },
-      { day: on(0), text: route, cost: 'about $' + bridge + ' if bridged, as counted here; nothing when an exchange withdraws there directly', time: '10 minutes', usd: bridge, min: 10 },
+      { day: on(0), text: route, cost: 'about $' + bridge + ' if bridged (counted here), none via an exchange', time: '10 minutes', usd: bridge, min: 10 },
       { day: on(0) + ', before depositing', text: risk + '. Then, each week, exit early if ' + p.name + "'s TVL falls below " + usd(p.tvl_usd * 0.75) + ' (a quarter under today) or it pauses withdrawals', cost: 'nothing; an early exit costs the last step\'s gas', time: '2 minutes now, then part of the weekly 10 minutes', usd: 0, min: 2 },
-      { day: split ? on(0) + ' and ' + on(7) : on(0), text: action + '; ' + entry, cost: usd(capital) + ' deposited and about ' + usd(gasTx * (split ? 4 : 2)) + ' of gas', time: split ? '15 minutes, then 10' : '15 minutes', usd: gasTx * (split ? 4 : 2), min: split ? 25 : 15 },
+      { day: split ? on(0) + ' and ' + on(7) : on(0), text: action + '. ' + entry[0].toUpperCase() + entry.slice(1), cost: usd(capital) + ' deposited and about ' + usd(gasTx * (split ? 4 : 2)) + ' of gas', time: split ? '15 minutes, then 10' : '15 minutes', usd: gasTx * (split ? 4 : 2), min: split ? 25 : 15 },
       { day: on(7) + ' to ' + on(weeks * 7), text: 'Once a week for ' + weeks + ' weeks, ' + weekly + ' so the wallet shows activity in every weekly snapshot', cost: 'about ' + usd(gasTx * weeks) + ' of gas in all', time: '10 minutes a week', usd: gasTx * weeks, min: weeks * 10 },
-      { day: on(0) + ' to ' + on(hold), text: 'Keep the position for ' + hold + ' days' + (iv.days === null ? ' (listing date unknown, so a middle-length hold)' : !ageUp ? ' (a middle-length hold: in this fit the odds do not rise with days listed)' : ' (' + (hold === 30 ? 'a short' : hold === 45 ? 'a middle-length' : 'a long') + ' hold: ' + p.name + ' has gone ' + iv.days + ' days on DefiLlama with no token, and the fitted days-listed coefficient is +' + o.ageBeta.toFixed(2) + ', so odds rise with age)') + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.floor(hold / 14) * 5 },
+      { day: on(0) + ' to ' + on(hold), text: 'Keep the position for ' + hold + ' days' + (iv.days === null ? ' (listing date unknown, so a middle-length hold)' : !ageUp ? ' (a middle-length hold: in this fit the odds do not rise with days listed)' : ' (' + (hold === 30 ? 'a short' : hold === 45 ? 'a middle-length' : 'a long') + ' hold: ' + p.name + ' has gone ' + iv.days + ' days on DefiLlama with no token, and the fitted days-listed coefficient is +' + o.ageBeta.toFixed(2) + '; in the fit older protocols more often have one)') + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.floor(hold / 14) * 5 },
       { day: on(hold), text: 'Exit by withdrawing to the same wallet and back to ' + asset + '; keep a log of every transaction with dates for taxes and for a later claim', cost: 'about ' + usd(gasTx * 2) + ' of gas', time: '15 minutes', usd: gasTx * 2, min: 15 },
     ];
     // What the plan nets after gas and bridging if the token launches, across the band.
