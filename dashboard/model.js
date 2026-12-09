@@ -2,13 +2,15 @@
  * it to rebuild the same board from the same snapshot, so every number on screen has this code behind it.
  *
  * Implied launch value of a protocol with no token on record:
- *   fair      = e^a x TVL^b        a, b: least squares of ln(market cap) on ln(TVL) over the snapshot's
- *                                  own protocols whose token trades (CEXs left out)
- *   premium   = e^(shrunk mean residual of its category)   n / (n + 4) of the category's own mean
- *   momentum  = 1 + 0.35 x tanh(change_7d / 20)           7-day TVL growth, bounded to 0.65..1.35
- *   record    = 0.7 + 0.3 x min(1, ln(1 + days/30) / ln(1 + 730/30))   time running with no token
- *   implied   = fair x premium x momentum x record
- * No protocol name appears anywhere in this file: the same functions score every row. */
+ *   carry      = (1 + change_7d)^2, within 0.6..1.8      half of this week's TVL growth kept for 4 more weeks
+ *   retention  = 0.7 + 0.3 x min(1, ln(1 + days/30) / ln(1 + 730/30))   TVL that stayed longer with no token
+ *   launch TVL = TVL x carry x retention
+ *   implied    = e^a x launchTVL^b   a, b: Huber regression of ln(market cap) on ln(TVL) over the snapshot's
+ *                                    own protocols whose token trades (exchanges left out)
+ *   x category premium, only if it lowers the 5-fold held-out error (it is tested on every run)
+ * Also tested on every run: the curve against one flat multiple held out, and a logistic token-odds
+ * model with its held-out AUC (the odds weigh the farm plan, never the rank). No protocol name appears
+ * anywhere in this file: the same functions score every row. */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -18,6 +20,7 @@
   const DAY = 86400000;
   const SHRINK = 4;            // pseudo-peers pulling a category's premium toward zero
   const USER_SHARE = 0.10;     // share of launch value assumed to reach depositors, pro rata to TVL
+  const HOURLY = 25;           // the farmer's time, in dollars an hour, that a plan must pay for
   const SET_ASIDE_CATEGORIES = ['Bridge', 'Canonical Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'CEX'];
   const EXCHANGES = ['Binance', 'Coinbase', 'Bybit', 'Kraken', 'Bitget', 'OKX', 'Bitfinex', 'Gemini'];
   const VERSIONED = /\s(?:v|V)?\d+(?:\.\d+)?$/;
@@ -41,6 +44,7 @@
   const finite = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
   const round = (v, step) => Math.round(v / step) * step;
   const usd = (v) => (v > 0 && v < 10 ? '$' + v.toFixed(2) : '$' + Math.round(v).toLocaleString('en-US'));
+  const median = (v) => { const s = [...v].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
   function ageDays(asOf, listedAt) {
     if (!listedAt) return null;
@@ -70,51 +74,136 @@
     return 'other';
   }
 
-  /** Least squares of ln(mcap) on ln(TVL) over trading peers, plus each category's shrunk residual. */
-  function fitPeers(protocols) {
-    const peers = protocols.filter((p) => tokenStatus(p) === 'trading' && p.tvl_usd > 0 && p.category !== 'CEX');
-    const xs = peers.map((p) => Math.log(p.tvl_usd));
-    const ys = peers.map((p) => Math.log(p.mcap_usd));
-    const n = peers.length;
-    const mx = xs.reduce((s, x) => s + x, 0) / n;
-    const my = ys.reduce((s, y) => s + y, 0) / n;
-    let sxy = 0, sxx = 0, syy = 0;
-    for (let i = 0; i < n; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; syy += (ys[i] - my) ** 2; }
-    const b = sxy / sxx;
-    const a = my - b * mx;
-    const resid = ys.map((y, i) => y - (a + b * xs[i]));
-    const sorted = [...resid].sort((u, v) => u - v);
-    const q = (f) => sorted[Math.min(n - 1, Math.max(0, Math.round(f * (n - 1))))];
-    const byCat = {};
-    peers.forEach((p, i) => {
-      const c = byCat[p.category] || (byCat[p.category] = { n: 0, sum: 0, peers: [] });
-      c.n++; c.sum += resid[i];
-      c.peers.push({ slug: p.slug, name: p.name, tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd, multiple: p.mcap_usd / p.tvl_usd });
-    });
-    for (const c of Object.values(byCat)) {
-      // Shrunk toward zero by SHRINK pseudo-peers, then held to e^-1..e^1 so one outlier cannot carry a category.
-      c.premium = Math.max(-1, Math.min(1, (c.n / (c.n + SHRINK)) * (c.sum / c.n)));
-      c.peers.sort((u, v) => v.tvl_usd - u.tvl_usd);
+  /** Huber regression of ys on xs by reweighted least squares: a peer far off the line counts less. */
+  function huberLine(xs, ys) {
+    let w = xs.map(() => 1), a = 0, b = 0;
+    for (let it = 0; it < 40; it++) {
+      let sw = 0, sx = 0, sy = 0, sxy = 0, sxx = 0;
+      for (let i = 0; i < xs.length; i++) { sw += w[i]; sx += w[i] * xs[i]; sy += w[i] * ys[i]; }
+      const mx = sx / sw, my = sy / sw;
+      for (let i = 0; i < xs.length; i++) { sxy += w[i] * (xs[i] - mx) * (ys[i] - my); sxx += w[i] * (xs[i] - mx) ** 2; }
+      b = sxy / sxx; a = my - b * mx;
+      const abs = xs.map((x, i) => Math.abs(ys[i] - a - b * x));
+      const c = 1.345 * 1.4826 * (median(abs) || 1);
+      w = abs.map((r) => (r <= c ? 1 : c / r));
     }
-    const r2 = 1 - resid.reduce((s, r) => s + r * r, 0) / syy;
-    return { a, b, n, r2, low: q(0.25), high: q(0.75), byCat, peers };
+    return { a, b };
   }
 
-  const momentum = (change7d) => 1 + 0.35 * Math.tanh(finite(change7d, 0) / 20);
-  function trackRecord(days) {
+  /** The size curve and each category's shrunk residual, from one set of trading peers. */
+  function fitModel(peers) {
+    const xs = peers.map((p) => Math.log(p.tvl_usd)), ys = peers.map((p) => Math.log(p.mcap_usd));
+    const { a, b } = huberLine(xs, ys);
+    const byCat = {};
+    peers.forEach((p, i) => {
+      const c = byCat[p.category] || (byCat[p.category] = { n: 0, sum: 0 });
+      c.n++; c.sum += ys[i] - a - b * xs[i];
+    });
+    for (const c of Object.values(byCat)) c.premium = Math.max(-1, Math.min(1, (c.n / (c.n + SHRINK)) * (c.sum / c.n)));
+    return { a, b, byCat, xs, ys };
+  }
+  const catPremium = (m, category, use) => (use && m.byCat[category] ? m.byCat[category].premium : 0);
+  const logFair = (m, p) => m.a + m.b * Math.log(p.tvl_usd) + catPremium(m, p.category, true);
+
+  /** 5-fold held-out error (typical factor, e^median|log error|) of a flat multiple, the size curve, and curve plus category. */
+  function crossValidate(peers) {
+    const e = { flat: [], size: [], full: [] };
+    for (let k = 0; k < 5; k++) {
+      const train = peers.filter((_, i) => i % 5 !== k), m = fitModel(train);
+      const flat = median(train.map((p) => Math.log(p.mcap_usd / p.tvl_usd)));
+      for (const p of peers.filter((_, i) => i % 5 === k)) {
+        const y = Math.log(p.mcap_usd), x = Math.log(p.tvl_usd);
+        e.flat.push(Math.abs(y - x - flat)); e.size.push(Math.abs(y - m.a - m.b * x)); e.full.push(Math.abs(y - logFair(m, p)));
+      }
+    }
+    return { flat: Math.exp(median(e.flat)), size: Math.exp(median(e.size)), full: Math.exp(median(e.full)) };
+  }
+
+  /** Solves A x = g by Gaussian elimination with partial pivoting (A is small and square). */
+  function solve(A, g) {
+    const n = g.length, M = A.map((row, i) => [...row, g[i]]);
+    for (let c = 0; c < n; c++) {
+      let piv = c;
+      for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+      [M[c], M[piv]] = [M[piv], M[c]];
+      for (let r = c + 1; r < n; r++) { const f = M[r][c] / M[c][c]; for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k]; }
+    }
+    const x = new Array(n).fill(0);
+    for (let r = n - 1; r >= 0; r--) { let s = M[r][n]; for (let k = r + 1; k < n; k++) s -= M[r][k] * x[k]; x[r] = s / M[r][r]; }
+    return x;
+  }
+  /** Odds features: size, age, reach (chains), a missing listing date, and this week's TVL growth. */
+  const oddsRow = (p, days) => [1, Math.log(p.tvl_usd), Math.log(1 + (days === null ? 365 : days) / 30), Math.log(Math.max(1, p.chains.length)),
+    days === null ? 1 : 0, Math.tanh(finite(p.change_7d, 0) / 20)];
+  const sigmoid = (z) => 1 / (1 + Math.exp(-z));
+  const dot = (u, v) => u.reduce((s, x, i) => s + x * v[i], 0);
+
+  /** Logistic regression by Newton steps: the chance a protocol of this size and age records a token. */
+  function logistic(X, y) {
+    let beta = X[0].map(() => 0);
+    for (let it = 0; it < 30; it++) {
+      const H = X[0].map(() => X[0].map(() => 0)), g = X[0].map(() => 0);
+      X.forEach((row, i) => {
+        const p = sigmoid(dot(row, beta)), w = p * (1 - p);
+        for (let a = 0; a < row.length; a++) { g[a] += (y[i] - p) * row[a]; for (let b = 0; b < row.length; b++) H[a][b] += w * row[a] * row[b]; }
+      });
+      H.forEach((row, a) => { row[a] += 1e-3; });
+      beta = beta.map((v, i) => v + solve(H, g)[i]);
+    }
+    return beta;
+  }
+  /** Area under the ROC curve: how often a protocol with a token scores above one without. */
+  function auc(scores, labels) {
+    let hit = 0, pairs = 0;
+    scores.forEach((s, i) => { if (!labels[i]) return; scores.forEach((t, j) => { if (labels[j]) return; pairs++; hit += s > t ? 1 : s === t ? 0.5 : 0; }); });
+    return pairs ? hit / pairs : 0.5;
+  }
+  /** Fitted on every protocol the watchlist rule admits (exchanges and staked or bridged products left out). */
+  function fitOdds(protocols, asOf) {
+    const U = protocols.filter((p) => p.tvl_usd > 0 && setAsideReason(p) === null);
+    const X = U.map((p) => oddsRow(p, ageDays(asOf, p.listed_at))), y = U.map((p) => (tokenStatus(p) === 'none' ? 0 : 1));
+    const beta = logistic(X, y);
+    const held = [], lab = [];
+    for (let k = 0; k < 5; k++) {
+      const b = logistic(X.filter((_, i) => i % 5 !== k), y.filter((_, i) => i % 5 !== k));
+      X.forEach((row, i) => { if (i % 5 === k) { held.push(dot(row, b)); lab.push(y[i]); } });
+    }
+    return { beta, n: U.length, withToken: y.filter(Boolean).length, auc: auc(held, lab) };
+  }
+
+  /** Peers, the fitted curve, its held-out test and the odds model, all from the snapshot. */
+  function fitPeers(protocols, asOf) {
+    const peers = protocols.filter((p) => tokenStatus(p) === 'trading' && p.tvl_usd > 0 && p.category !== 'CEX');
+    const m = fitModel(peers);
+    const resid = m.ys.map((y, i) => y - m.a - m.b * m.xs[i]);
+    const sorted = [...resid].sort((u, v) => u - v), n = peers.length;
+    const q = (f) => sorted[Math.round(f * (n - 1))];
+    const my = m.ys.reduce((s, y) => s + y, 0) / n;
+    const r2 = 1 - resid.reduce((s, r) => s + r * r, 0) / m.ys.reduce((s, y) => s + (y - my) ** 2, 0);
+    for (const c of Object.values(m.byCat)) c.peers = [];
+    peers.forEach((p) => m.byCat[p.category].peers.push({ slug: p.slug, name: p.name, tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd, multiple: p.mcap_usd / p.tvl_usd }));
+    for (const c of Object.values(m.byCat)) c.peers.sort((u, v) => v.tvl_usd - u.tvl_usd);
+    const cv = crossValidate(peers);
+    return { a: m.a, b: m.b, byCat: m.byCat, n, r2, low: q(0.25), high: q(0.75), peers, cv, useCategory: cv.full < cv.size, odds: fitOdds(protocols, asOf) };
+  }
+
+  const carry = (change7d) => Math.min(1.8, Math.max(0.6, (1 + finite(change7d, 0) / 100) ** 2));
+  function retention(days) {
     const d = days === null ? 365 : days;
     return 0.7 + 0.3 * Math.min(1, Math.log(1 + d / 30) / Math.log(1 + 730 / 30));
   }
+  /** ln of the implied value under one fitted curve: the curve read at the launch TVL, plus any category premium. */
+  const logImplied = (m, p, launchTvl, use) => m.a + m.b * Math.log(launchTvl) + catPremium(m, p.category, use);
 
   function impliedValue(p, fit, asOf) {
     const days = ageDays(asOf, p.listed_at);
-    const fair = Math.exp(fit.a + fit.b * Math.log(p.tvl_usd));
+    const c = carry(p.change_7d), r = retention(days);
+    const launchTvl = p.tvl_usd * c * r;
+    const premium = Math.exp(catPremium(fit, p.category, fit.useCategory));
+    const value = Math.max(1, Math.round(Math.exp(logImplied(fit, p, launchTvl, fit.useCategory))));
+    const odds = sigmoid(dot(oddsRow(p, days), fit.odds.beta));
     const cat = fit.byCat[p.category];
-    const premium = Math.exp(cat ? cat.premium : 0);
-    const mom = momentum(p.change_7d);
-    const rec = trackRecord(days);
-    const value = Math.max(1, Math.round(fair * premium * mom * rec));
-    return { days, fair, premium, momentum: mom, record: rec, value, low: Math.round(value * Math.exp(fit.low)), high: Math.round(value * Math.exp(fit.high)), peers: cat ? cat.n : 0 };
+    return { days, carry: c, retention: r, launchTvl, premium, value, odds, low: Math.round(value * Math.exp(fit.low)), high: Math.round(value * Math.exp(fit.high)), peers: cat ? cat.n : 0 };
   }
 
   /** The cheapest of the first three chains listed (DefiLlama lists the largest deployments first). */
@@ -136,7 +225,7 @@
     other: (n, s, c) => ['Deposit ' + s + ' of USDC into ' + n + ' on ' + c + ' and keep the position open', 'make one deposit or claim', 'USDC'],
   };
 
-  /** A farm plan from the protocol's own record: chain, category, age, growth and the model's value. */
+  /** A farm plan from the protocol's own record and the model: chain, size, gas, hours and what it pays an hour. */
   function farmPlan(p, iv) {
     const fam = family(p.category);
     const chain = farmChain(p.chains);
@@ -144,32 +233,39 @@
     const firstGas = finite(GAS[p.chains[0]], 0.25);
     const hold = iv.days === null ? 45 : iv.days < 180 ? 60 : iv.days < 365 ? 45 : 30;
     const weeks = Math.ceil(hold / 7);
-    const per1k = (iv.value * USER_SHARE * 1000) / p.tvl_usd;
     const txs = 4 + weeks;
     const gas = Math.max(0.5, gasTx * txs);
-    const breakEven = (gas / per1k) * 1000;
-    const capital = Math.min(10000, Math.max(1000, round(breakEven * 4, 250)));
-    const ev = (per1k * capital) / 1000;
-    const boostApr = (per1k / 10) * (365 / hold);   // the airdrop as a yearly rate on top of the position's own yield
+    const hours = (5 + 10 + 15 + weeks * 10 + Math.ceil(hold / 14) * 5 + 2 + 15) / 60;
+    const per1k = (iv.value * USER_SHARE * 1000) / p.tvl_usd;   // if the token launches at the implied value
+    const exp1k = per1k * iv.odds;                                // weighted by the token odds
+    const breakEven = (gas / exp1k) * 1000;
+    const need = ((HOURLY * hours + gas) / exp1k) * 1000;         // capital that pays $25 an hour after gas
+    const capital = Math.min(25000, Math.max(1000, round(need, 250)));
+    const ev = (exp1k * capital) / 1000;
+    const perHour = (ev - gas) / hours;
+    const verdict = need <= 5000 ? 'Farm' : need <= 25000 ? 'Size up' : 'Watch';
+    const why = verdict === 'Farm' ? 'pays $' + HOURLY + ' an hour with ' + usd(need) + ' or less'
+      : verdict === 'Size up' ? 'pays $' + HOURLY + ' an hour only from about ' + usd(need) + ', so farm it with a larger wallet'
+      : 'needs about ' + usd(need) + ' to pay $' + HOURLY + ' an hour, so watch it and enter only with funds already on ' + chain;
+    const boostApr = (exp1k / 10) * (365 / hold);
     const [action, weekly, asset] = ACTIONS[fam](p.name, usd(capital), chain);
     const route = chain === p.chains[0] || p.chains.length < 2
       ? 'Get ' + usd(capital) + ' of ' + asset + ' onto ' + chain + ', straight from an exchange that withdraws there or over a bridge'
       : 'Farm on ' + chain + ', not ' + p.chains[0] + ': ' + p.name + ' runs on both and a transaction costs about $' + gasTx + ' here against $' + firstGas + ' there. Move ' + usd(capital) + ' of ' + asset + ' to ' + chain;
     const trend = finite(p.change_7d, 0);
-    const why = trend <= -5 ? 'TVL fell ' + Math.abs(trend).toFixed(1) + '% this week, so enter in two halves a week apart'
+    const entry = trend <= -5 ? 'TVL fell ' + Math.abs(trend).toFixed(1) + '% this week, so enter in two halves a week apart'
       : trend >= 5 ? 'TVL grew ' + trend.toFixed(1) + '% this week, so enter now while the pool is still small'
       : 'TVL held steady this week, so one entry is enough';
-    const verdict = ev >= gas * 3 ? 'worth farming at this size' : ev >= gas ? 'thin: only worth it if the wallet is already on ' + chain : 'below break-even at the model value: skip, or farm only with funds already deployed there';
     const steps = [
       { text: 'Open a fresh wallet for ' + p.name + ' and fund it with only this plan: ' + usd(capital) + ' plus about ' + usd(gas) + ' of gas for ' + txs + ' transactions', cost: 'nothing to create', time: '5 minutes' },
       { text: route, cost: chain === 'Ethereum' ? 'about $4 if bridged, nothing when withdrawn there directly' : 'about $1 to $3 if bridged, nothing when withdrawn there directly', time: '10 minutes' },
-      { text: action + '; ' + why, cost: usd(capital) + ' of capital and about ' + usd(gasTx * 2) + ' of gas for approve and deposit', time: '15 minutes' },
+      { text: action + '; ' + entry, cost: usd(capital) + ' of capital and about ' + usd(gasTx * 2) + ' of gas for approve and deposit', time: '15 minutes' },
       { text: 'Once a week for ' + weeks + ' weeks, ' + weekly + ' so the wallet shows activity in every weekly snapshot', cost: 'about ' + usd(gasTx * weeks) + ' of gas in all', time: '10 minutes a week' },
       { text: 'Keep the position for ' + hold + ' days' + (iv.days === null ? ' (listing date unknown)' : ', since ' + p.name + ' has run ' + iv.days + ' days with no token on record') + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: hold + ' days, 5 minutes a fortnight' },
-      { text: 'Break-even check: at ' + usd(iv.value) + ' implied value and a ' + USER_SHARE * 100 + '% user share, each $1,000 held is worth about ' + usd(per1k) + ' (' + boostApr.toFixed(1) + '% a year over ' + hold + ' days), so ' + usd(capital) + ' earns about ' + usd(ev) + ' against ' + usd(gas) + ' of gas: ' + verdict, cost: 'break-even deposit ' + usd(breakEven), time: '2 minutes to recheck when TVL moves' },
+      { text: 'Economics: at ' + usd(iv.value) + ' implied value, a ' + USER_SHARE * 100 + '% user share and ' + Math.round(iv.odds * 100) + '% token odds, each $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches), so ' + usd(capital) + ' over ' + hours.toFixed(1) + ' hours of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(gas) + ' of gas. ' + verdict + ': ' + why, cost: 'break-even deposit ' + usd(breakEven), time: '2 minutes to recheck when TVL moves' },
       { text: 'Exit by withdrawing to the same wallet and back to ' + asset + '; keep a log of every transaction with dates for taxes and for a later claim', cost: 'about ' + usd(gasTx * 2) + ' of gas', time: '15 minutes' },
     ];
-    return { family: fam, chain, gasTx, hold, weeks, txs, gas, per1k, boostApr, breakEven, capital, ev, verdict, steps };
+    return { family: fam, chain, gasTx, hold, weeks, txs, gas, hours, per1k, exp1k, boostApr, breakEven, need, capital, ev, perHour, verdict, why, steps };
   }
 
   /** A step as one board.json string: action, then cost and time; always 20..600 characters. */
@@ -180,7 +276,7 @@
 
   /** The whole radar from the snapshot: ranked rows, trading peers, recorded tokens and the set-aside list. */
   function buildRadar(snap) {
-    const fit = fitPeers(snap.protocols);
+    const fit = fitPeers(snap.protocols, snap.as_of);
     const watch = new Set(snap.watchlist);
     const rows = [], trading = [], recorded = [], aside = [];
     for (const p of snap.protocols) {
@@ -194,7 +290,7 @@
     }
     rows.sort((u, v) => v.iv.value - u.iv.value || (u.p.slug < v.p.slug ? -1 : 1));
     rows.forEach((r, i) => { r.rank = i + 1; });
-    return { as_of: snap.as_of, source: snap.source, floor: snap.floor_usd, total: snap.protocols.length, watchlist: snap.watchlist.length, fit, rows, trading, recorded, aside, userShare: USER_SHARE };
+    return { as_of: snap.as_of, source: snap.source, floor: snap.floor_usd, total: snap.protocols.length, watchlist: snap.watchlist.length, fit, rows, trading, recorded, aside, userShare: USER_SHARE, hourly: HOURLY };
   }
 
   /** board.json's rows: the gate's fields first, then the model and the plan behind them. */
@@ -204,10 +300,11 @@
       farm_steps: r.plan.steps.map(stepText),
       token_status: 'no token on record', watchlist: r.watch, category: r.p.category, chains: r.p.chains,
       tvl_usd: r.p.tvl_usd, change_7d: r.p.change_7d, listed_at: r.p.listed_at, days_without_token: r.iv.days,
-      model: { fair_usd: Math.round(r.iv.fair), category_premium: +r.iv.premium.toFixed(4), category_peers: r.iv.peers,
-        momentum: +r.iv.momentum.toFixed(4), track_record: +r.iv.record.toFixed(4), low_usd: r.iv.low, high_usd: r.iv.high },
-      farm: { chain: r.plan.chain, capital_usd: r.plan.capital, gas_usd: +r.plan.gas.toFixed(2), hold_days: r.plan.hold,
-        per_1k_usd: +r.plan.per1k.toFixed(2), boost_apr_pct: +r.plan.boostApr.toFixed(2), break_even_usd: Math.round(r.plan.breakEven) },
+      model: { carry: +r.iv.carry.toFixed(4), retention: +r.iv.retention.toFixed(4), launch_tvl_usd: Math.round(r.iv.launchTvl),
+        curve: { a: +radar.fit.a.toFixed(4), b: +radar.fit.b.toFixed(4) }, category_premium: +r.iv.premium.toFixed(4), category_peers: r.iv.peers,
+        token_odds: +r.iv.odds.toFixed(4), low_usd: r.iv.low, high_usd: r.iv.high },
+      farm: { verdict: r.plan.verdict, chain: r.plan.chain, capital_usd: r.plan.capital, gas_usd: +r.plan.gas.toFixed(2), hours: +r.plan.hours.toFixed(2), hold_days: r.plan.hold,
+        expected_per_1k_usd: +r.plan.exp1k.toFixed(2), per_hour_usd: +r.plan.perHour.toFixed(2), capital_for_25_an_hour_usd: Math.round(r.plan.need), break_even_usd: Math.round(r.plan.breakEven) },
     }));
   }
 
@@ -219,5 +316,5 @@
     return h.toString(16).padStart(8, '0');
   }
 
-  return { buildRadar, boardRows, checksum, stepText, impliedValue, farmPlan, fitPeers, tokenStatus, setAsideReason, family, momentum, trackRecord, usd };
+  return { buildRadar, boardRows, checksum, stepText, usd };
 });

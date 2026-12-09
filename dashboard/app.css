@@ -56,9 +56,9 @@ h1 { margin: 0 0 6px; font: 600 28px/1.12 var(--display); letter-spacing: -.005e
 .lede { margin: 0 0 14px; color: var(--muted); max-width: 92ch; }
 .filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; margin-bottom: 12px; }
 .field { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
-.field input, .field select { height: 34px; padding: 0 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet); width: 160px; }
-.field input { width: 190px; }
-.field #chain { width: 132px; }
+.field input, .field select { height: 34px; padding: 0 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet); width: 150px; }
+.field input { width: 160px; }
+.field #chain, .field #trend { width: 116px; }
 .caption { display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--rule); }
 .caption b { color: var(--ink); }
 .seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; background: var(--sheet); }
@@ -81,10 +81,13 @@ tbody tr[data-slug]:hover { background: #f6f8fa; }
 tbody tr[aria-current="true"] { background: var(--magenta-wash); }
 .rank { font: 600 15px/1 var(--display); color: var(--muted); width: 44px; }
 .pname { font-weight: 600; white-space: nowrap; } .psub { font-size: 12px; color: var(--muted); }
-td .psub { max-width: 230px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+tr[data-slug] .psub { max-width: 230px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tag { display: inline-block; font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 3px; margin-left: 6px; vertical-align: 1px; font-weight: 500; }
 .tag.w { background: var(--magenta-wash); color: var(--magenta); }
 .tag.a { background: var(--blue-wash); color: var(--blue); }
+.verdict { display: inline-block; font-size: 12px; font-weight: 600; line-height: 18px; padding: 0 8px; border-radius: 9px; }
+.verdict.v0 { background: #dcebdc; color: #24613a; } .verdict.v1 { background: var(--blue-wash); color: var(--blue); } .verdict.v2 { background: #eef0f2; color: var(--muted); }
+.tests { margin-top: 10px; }
 .value { display: grid; grid-template-columns: 1fr 58px; align-items: center; gap: 8px; min-width: 160px; }
 .track { position: relative; height: 10px; background: var(--rule-soft); border-radius: 2px; }
 .track .range { position: absolute; top: 4px; height: 2px; background: #d7a9bf; }

@@ -16,8 +16,9 @@ shoot() {
     --screenshot="screenshots/$1" "$page$2" >/dev/null 2>&1
 }
 shoot 1-board.png ''
-shoot 2-detail.png '#p=sentora-curator'
+shoot 2-detail.png '#p=onre'
 shoot 3-filtered.png '#chain=Solana&sort=per1k&dir=desc'
 rm -rf "$profile"
+python3 tools/squeeze.py screenshots/1-board.png screenshots/2-detail.png screenshots/3-filtered.png
 MAKEFUN_OUTPUT_DIR=out node main.ts --input "$snapshot"
 ls -l screenshots out/dossier.json

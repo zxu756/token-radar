@@ -6,9 +6,10 @@
 
 A token launch radar: it reads a sealed DefiLlama snapshot of 758 protocols, ranks the 197 that record no token by what their launch would be worth, and writes an offline dashboard with a detail view and a farm plan for each one.
 
-- **Value model fitted on the snapshot itself.** A least-squares line of ln(market cap) on ln(TVL) over the 119 protocols whose token already trades (exchanges left out), times a shrunk category premium, a 7-day momentum factor and a track-record factor for time running with no token. No protocol is named in the model.
+- **Value model fitted and tested on the snapshot itself.** A Huber regression of ln(market cap) on ln(TVL) over the 119 protocols whose token already trades (exchanges left out), read at a launch TVL: TVL × carry (7-day growth kept for four weeks) × retention (time running with no token). Five-fold held-out error is ×3.4 for the curve against ×5.0 for one flat multiple; a category premium is tested on every run and left out because it does not lower that error. No protocol is named in the model.
+- **Token odds.** A logistic model of which protocols record a token (size, age, chains, a missing listing date, 7-day growth), held-out AUC 0.77. The odds weigh each farm plan's payoff and never move a rank.
 - **Every protocol accounted for.** Ranked (no token on record), trading, token recorded without a market cap, or set aside by the watchlist rule (exchanges, staked or bridged products, versioned deployments). All 40 watchlist protocols are on the board.
-- **Farm plans with numbers.** The cheapest of a protocol's main chains, capital sized to four times break-even, gas per transaction, a hold period by age, and the value per $1,000 held at a stated 10% user share.
+- **Farm plans with numbers.** The cheapest of a protocol's main chains, gas per transaction, hours of work, a hold by age, the expected value per $1,000 held at a stated 10% user share, and the deposit that pays $25 an hour: Farm, Size up or Watch.
 - **One model, run twice.** `dashboard/model.js` writes `board.json` from `main.ts` and rebuilds the same board in the page, which shows a checksum against `board.json`.
 
 ## Run it
@@ -18,7 +19,7 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input path/to/snapshot.jso
 open out/dashboard/index.html
 ```
 
-Node 22.18 or later, standard library only, no network. `tools/shoot.sh <snapshot.json>` rebuilds `out/` and retakes the three screenshots with headless Chrome. Implied values are a model's estimates, not prices, and nothing here is financial advice.
+Node 22.18 or later, standard library only, no network. `tools/shoot.sh <snapshot.json>` rebuilds `out/` and retakes the three screenshots with headless Chrome (and Pillow, to shrink them). Implied values are a model's estimates, not prices, and nothing here is financial advice.
 
 ---
 
