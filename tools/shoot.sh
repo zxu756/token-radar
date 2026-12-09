@@ -17,8 +17,8 @@ shoot() {
 }
 shoot 1-board.png '' 1410   # ends on a row boundary
 shoot 2-detail.png '#p=onre' 1440
-shoot 3-filtered.png '#chain=Solana&sort=per1k&dir=desc'
-shoot 4-compare.png '#tab=compare&cmp=onre,veda,polymarket-international,usdd'
+shoot 3-filtered.png '#chain=Solana&sort=per1k&dir=desc' 1380
+shoot 4-compare.png '#tab=compare&cmp=onre,veda,polymarket-international,usdd' 1340
 rm -rf "$profile"
 python3 tools/squeeze.py screenshots/*.png
 MAKEFUN_OUTPUT_DIR=out node main.ts --input "$snapshot"
