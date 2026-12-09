@@ -50,6 +50,15 @@
     BY_SLUG = new Map(R.rows.map((r) => [r.p.slug, r]));
   }
   const compared = () => S.cmp.split(',').filter((s) => BY_SLUG.has(s)).slice(0, 4);
+  const toggleCmp = (s) => { const c = compared(); set({ cmp: (c.includes(s) ? c.filter((x) => x !== s) : [...c, s].slice(-4)).join(',') }); };
+  /** Pins live in this browser only; with storage blocked they last for the visit. */
+  let PINS = new Set();
+  try { PINS = new Set(JSON.parse(localStorage.getItem('token-radar-pins') || '[]')); } catch (err) { /* no storage */ }
+  function togglePin(s) {
+    if (!PINS.delete(s)) PINS.add(s);
+    try { localStorage.setItem('token-radar-pins', JSON.stringify([...PINS])); } catch (err) { /* no storage */ }
+    render(S.p);
+  }
   /** The rows on screen as a CSV file, downloaded from memory: no network. */
   function downloadCsv(rows) {
     const head = ['rank', 'slug', 'name', 'category', 'tvl_usd', 'change_7d', 'days_without_token', 'implied_value_usd', 'low_usd', 'high_usd', 'token_odds', 'verdict', 'farm_chain', 'capital_usd', 'expected_per_1k_usd', 'per_hour_usd'];
@@ -73,7 +82,7 @@
     if (q && !(r.p.name + ' ' + r.p.slug + ' ' + r.p.category + ' ' + r.p.chains.join(' ')).toLowerCase().includes(q)) return false;
     if (S.cat && r.p.category !== S.cat) return false;
     if (S.chain && !r.p.chains.includes(S.chain)) return false;
-    if (S.scope !== 'all' && scopeOf(r) !== S.scope) return false;
+    if (S.scope === 'pinned' ? !PINS.has(r.p.slug) : S.scope !== 'all' && scopeOf(r) !== S.scope) return false;
     if (S.trend === 'up' && !(r.p.change_7d > 0)) return false;
     if (S.trend === 'down' && !(r.p.change_7d < 0)) return false;
     if (S.verdict && r.plan.verdict !== S.verdict) return false;
@@ -199,14 +208,14 @@
     const seg = (key, val, label) => '<button data-' + key + '="' + val + '" aria-pressed="' + (S[key] === val) + '">' + label + '</button>';
     const filtered = S.q || S.cat || S.chain || S.scope !== 'all' || S.trend !== 'all' || S.verdict;
     let h = '<h1>' + R.rows.length + ' protocols with no token on record, ranked by what a launch would be worth</h1>' +
-      '<p class="lede">All ' + R.watchlist + ' watchlist protocols, plus ' + (R.rows.length - watch) + ' more from the same snapshot: ' + off + ' over the $50M floor that the house list leaves out and ' + (R.rows.length - watch - off) +
-      ' early ones under it. Implied value is this model\'s estimate, not a price. Select a row for its model and farm plan.</p>' + evidence(watch) +
+      '<p class="lede">All ' + R.watchlist + ' watchlist protocols plus ' + (R.rows.length - watch) + ' more: ' + off + ' over the $50M floor that the house list leaves out and ' + (R.rows.length - watch - off) +
+      ' early ones under it. Implied value is a model estimate, not a price. Keys: / search, j k move, Enter open, c compare, p pin.</p>' + evidence(watch) +
       '<div class="filters"><label class="field">Search<input id="q" type="search" value="' + esc(S.q) + '" placeholder="Name or chain"></label>' +
       '<label class="field">Category<select id="cat">' + options(tally(R.rows.map((r) => r.p.category || 'Uncategorised')), S.cat, 'All categories') + '</select></label>' +
       '<label class="field">Chain<select id="chain">' + options(tally(R.rows.flatMap((r) => r.p.chains)).filter((c) => c[1] > 1), S.chain, 'All chains') + '</select></label>' +
       '<label class="field">7-day TVL<select id="trend">' + [['all', 'Any'], ['up', 'Growing'], ['down', 'Shrinking']].map(([v, t]) => '<option value="' + v + '"' + (S.trend === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
       '<label class="field">Farm verdict<select id="verdict">' + options(VERDICTS.map((v) => [v, R.rows.filter((r) => r.plan.verdict === v).length]), S.verdict, 'Any verdict') + '</select></label>' +
-      '<div class="field">Scope<div class="seg">' + seg('scope', 'all', 'All') + seg('scope', 'watch', 'Watchlist') + seg('scope', 'offlist', 'Off list') + seg('scope', 'early', 'Under $50M') + '</div></div></div>';
+      '<div class="field">Scope<div class="seg">' + seg('scope', 'all', 'All') + seg('scope', 'watch', 'Watchlist') + seg('scope', 'offlist', 'Off list') + seg('scope', 'early', 'Under $50M') + seg('scope', 'pinned', '★ ' + PINS.size) + '</div></div></div>';
     const sortName = { rank: 'rank', name: 'name', tvl: 'TVL', change: '7-day change', days: 'time with no token', value: 'implied value', odds: 'token odds', per1k: 'expected value per $1k held', verdict: 'farm verdict', chain: 'farm chain' }[S.sort] || 'rank';
     h += '<div class="sheet"><div class="caption"><span>Showing <b class="num">' + rows.length + '</b> of ' + R.rows.length + ', by ' + sortName + (S.dir === 'desc' ? ', highest first' : '') + '; ' + VERDICTS.map((v) => '<b class="num">' + rows.filter((r) => r.plan.verdict === v).length + '</b> ' + v).join(', ') +
       (filtered ? '. <button class="link" data-clear>Clear filters</button>' : '') + '</span><span>Plans assume <label><input id="share" type="number" min="1" max="50" value="' + esc(S.share) + '">% of launch value to users</label> and <label>$<input id="hour" type="number" min="1" max="500" value="' + esc(S.hour) + '"> for an hour of your time</label>' +
@@ -217,7 +226,7 @@
       const tag = r.watch ? '<span class="tag w">Watchlist</span>' : r.above ? '<span class="tag a">Off list</span>' : '';
       const lo = logPos(Math.max(VMIN, r.iv.low)) * 100, hi = Math.min(100, logPos(r.iv.high) * 100);
       h += '<tr data-slug="' + esc(r.p.slug) + '" tabindex="0"' + (S.p === r.p.slug ? ' aria-current="true"' : '') + '><td class="rank num">' + r.rank + '<div class="psub">' + r.rankLow + '–' + r.rankHigh + '</div></td>' +
-        '<td><div class="pname">' + esc(r.p.name) + tag + '</div><div class="psub">' + esc(where(r.p)) + '</div></td>' +
+        '<td><div class="pname">' + (PINS.has(r.p.slug) ? '<span class="pin">★</span> ' : '') + esc(r.p.name) + tag + '</div><div class="psub">' + esc(where(r.p)) + '</div></td>' +
         '<td class="r num">' + money(r.p.tvl_usd) + '</td><td class="r">' + pct(r.p.change_7d) + '</td><td class="r num hide-s">' + age(r.iv.days) + '</td>' +
         '<td><div class="value"><div class="track" title="Range ' + money(r.iv.low) + ' to ' + money(r.iv.high) + '"><span class="range" style="left:' + lo.toFixed(1) + '%;width:' + Math.max(1, hi - lo).toFixed(1) + '%"></span><span class="fill" style="width:' + (logPos(r.iv.value) * 100).toFixed(1) + '%"></span></div><b class="num">' + money(r.iv.value) + '</b></div></td>' +
         '<td class="r num hide-s">' + pctOf(r.iv.odds) + '</td><td class="r num">$' + r.plan.exp1k.toFixed(2) + '</td><td>' + verdictChip(r.plan) + '</td></tr>';
@@ -251,7 +260,7 @@
     let run = p.tvl_usd;
     const factor = (label, x, note) => { run *= x; return '<tr><td>' + label + '<div class="psub">' + note + '</div></td><td class="r num">×' + x.toFixed(3) + '</td><td class="r num">' + money(run) + '</td></tr>'; };
     const inCmp = compared().includes(p.slug);
-    return '<div class="close"><button class="btn" data-cmp="' + esc(p.slug) + '">' + (inCmp ? 'Remove from compare' : 'Add to compare') + '</button> <button class="btn" data-close>Close</button></div><div class="quiet num">Rank ' + r.rank + ' of ' + R.rows.length + (r.watch ? ' <span class="tag w">Watchlist</span>' : r.above ? ' <span class="tag a">Over $50M, off list</span>' : ' <span class="tag a">Under $50M</span>') + '</div>' +
+    return '<div class="close"><button class="btn" data-pin="' + esc(p.slug) + '">' + (PINS.has(p.slug) ? 'Unpin' : 'Pin') + '</button> <button class="btn" data-cmp="' + esc(p.slug) + '">' + (inCmp ? 'Remove from compare' : 'Add to compare') + '</button> <button class="btn" data-close>Close</button></div><div class="quiet num">Rank ' + r.rank + ' of ' + R.rows.length + (r.watch ? ' <span class="tag w">Watchlist</span>' : r.above ? ' <span class="tag a">Over $50M, off list</span>' : ' <span class="tag a">Under $50M</span>') + '</div>' +
       '<h2 id="d-title">' + esc(p.name) + '</h2><div class="chain-list">' + esc(p.category || 'Uncategorised') + ' on ' + esc(p.chains.join(', ')) + '</div>' +
       '<div class="big num">' + money(iv.value) + '</div><div class="quiet">Implied launch value, range ' + money(iv.low) + ' to ' + money(iv.high) + '. No token on record for ' + age(iv.days) + '.</div>' +
       '<h3>How the value is built</h3><table class="mini"><thead><tr><th>Step</th><th class="r">Factor</th><th class="r">Value</th></tr></thead><tbody>' +
@@ -306,9 +315,10 @@
 
   /* One set of delegated listeners for every control the views draw. */
   document.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-tab],[data-sort],[data-scope],[data-clear],[data-close],[data-cmp],[data-csv],tr[data-slug],.blip');
+    const t = e.target.closest('[data-tab],[data-sort],[data-scope],[data-clear],[data-close],[data-cmp],[data-pin],[data-csv],tr[data-slug],.blip');
     if (!t) { if (e.target.id === 'scrim') set({ p: '' }); return; }
-    if (t.dataset.cmp) { const c = compared(), s = t.dataset.cmp; set({ cmp: (c.includes(s) ? c.filter((x) => x !== s) : [...c, s].slice(-4)).join(',') }); }
+    if (t.dataset.cmp) toggleCmp(t.dataset.cmp);
+    else if (t.dataset.pin) togglePin(t.dataset.pin);
     else if ('csv' in t.dataset) downloadCsv(visible());
     else if (t.dataset.tab) set({ tab: t.dataset.tab, p: '' });
     else if (t.dataset.sort) set({ sort: t.dataset.sort, dir: S.sort === t.dataset.sort ? (S.dir === 'asc' ? 'desc' : 'asc') : ['rank', 'name', 'chain'].includes(t.dataset.sort) ? 'asc' : 'desc' });
@@ -317,9 +327,19 @@
     else if ('close' in t.dataset) set({ p: '' });
     else if (t.dataset.slug) { lastRow = t.dataset.slug; set({ p: t.dataset.slug }); }
   });
+  /** Keys: / search, j and k move between rows, Enter opens, c compares, p pins, Esc closes. */
   document.addEventListener('keydown', (e) => {
+    const slug = S.p || (e.target.dataset && e.target.dataset.slug);
     if (e.key === 'Escape' && S.p) set({ p: '' });
+    else if (/^(INPUT|SELECT)$/.test(e.target.tagName) || e.metaKey || e.ctrlKey) return;
     else if (e.key === 'Enter' && e.target.matches('tr[data-slug]')) { lastRow = e.target.dataset.slug; set({ p: e.target.dataset.slug }); }
+    else if (e.key === '/' && $('q')) { e.preventDefault(); $('q').focus(); }
+    else if (e.key === 'j' || e.key === 'k') {
+      const rs = [...document.querySelectorAll('tr[data-slug]')], at = rs.indexOf(document.activeElement);
+      const to = rs[Math.max(0, Math.min(rs.length - 1, at + (e.key === 'j' ? 1 : -1)))];
+      if (to) to.focus();
+    } else if (e.key === 'c' && slug) toggleCmp(slug);
+    else if (e.key === 'p' && slug) togglePin(slug);
   });
   document.addEventListener('change', (e) => { if (['cat', 'chain', 'trend', 'verdict', 'share', 'hour'].includes(e.target.id)) set({ [e.target.id]: e.target.value }); });
   let typing;
