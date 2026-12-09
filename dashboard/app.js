@@ -149,7 +149,7 @@
     let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="scope" role="img" aria-label="Market cap against TVL for trading peers, with the fitted line">';
     s += '<g stroke="#e6eaed">' + [1e7, 1e8, 1e9, 1e10].map((v) => '<line x1="' + X(v).toFixed(1) + '" x2="' + X(v).toFixed(1) + '" y1="6" y2="' + (H - 18) + '"/>').join('') + '</g>';
     s += '<g font-size="9" fill="#8b96a1">' + [1e7, 1e8, 1e9, 1e10].map((v) => '<text x="' + X(v).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + ['$10M', '$100M', '$1B', '$10B'][Math.round(Math.log10(v)) - 7] + '</text>').join('') +
-      '<text x="2" y="12">mcap</text><text x="2" y="' + (H - 6) + '">TVL</text></g>';
+      '<text x="2" y="12">mcap ↑</text><text x="' + (W - 2) + '" y="' + (H - 22) + '" text-anchor="end">TVL →</text></g>';
     for (const p of R.fit.peers) if (p.mcap_usd > 3e4) s += '<circle cx="' + X(Math.max(4e6, p.tvl_usd)).toFixed(1) + '" cy="' + Y(Math.min(9e10, p.mcap_usd)).toFixed(1) + '" r="2.2" fill="#a5b0ba"/>';
     const line = (t) => Math.exp(R.fit.a + R.fit.b * Math.log(t));
     s += '<line x1="' + X(5e6).toFixed(1) + '" y1="' + Y(line(5e6)).toFixed(1) + '" x2="' + X(3e10).toFixed(1) + '" y2="' + Y(line(3e10)).toFixed(1) + '" stroke="#a3245e" stroke-width="1.5"/>';
@@ -229,7 +229,7 @@
       h += '<tr data-slug="' + esc(r.p.slug) + '" tabindex="0"' + (S.p === r.p.slug ? ' aria-current="true"' : '') + '><td class="rank num">' + r.rank + '<div class="psub">' + r.rankLow + '–' + r.rankHigh + '</div></td>' +
         '<td><div class="pname">' + (PINS.has(r.p.slug) ? '<span class="pin">★</span> ' : '') + esc(r.p.name) + tag + '</div><div class="psub where">' + esc(where(r.p)) + '</div></td>' +
         '<td class="r num">' + money(r.p.tvl_usd) + '</td><td class="r">' + pct(r.p.change_7d) + '</td><td class="r num hide-s">' + age(r.iv.days) + '</td>' +
-        '<td><div class="value"><div class="track" title="Middle half of peer errors: ' + money(r.iv.low) + ' to ' + money(r.iv.high) + '"><span class="range" style="left:' + lo.toFixed(1) + '%;width:' + Math.max(1, hi - lo).toFixed(1) + '%"></span><span class="fill" style="width:' + (logPos(r.iv.value) * 100).toFixed(1) + '%"></span></div><b class="num">' + money(r.iv.value) + '</b></div></td>' +
+        '<td><div class="value"><div class="track" title="Middle half of size-curve errors, odds held fixed: ' + money(r.iv.low) + ' to ' + money(r.iv.high) + '"><span class="range" style="left:' + lo.toFixed(1) + '%;width:' + Math.max(1, hi - lo).toFixed(1) + '%"></span><span class="fill" style="width:' + (logPos(r.iv.value) * 100).toFixed(1) + '%"></span></div><b class="num">' + money(r.iv.value) + '</b></div></td>' +
         '<td class="r num hide-s">' + pctOf(r.iv.odds) + '</td><td class="r num">$' + r.plan.exp1k.toFixed(2) + '</td><td>' + verdictChip(r.plan) + '</td></tr>';
     }
     return h + '</tbody></table></div>';
@@ -263,7 +263,7 @@
     const inCmp = compared().includes(p.slug);
     return '<div class="close"><button class="btn" data-pin="' + esc(p.slug) + '">' + (PINS.has(p.slug) ? 'Unpin' : 'Pin') + '</button> <button class="btn" data-cmp="' + esc(p.slug) + '">' + (inCmp ? 'Remove from compare' : 'Add to compare') + '</button> <button class="btn" data-close>Close</button></div><div class="quiet num">Rank ' + r.rank + ' of ' + R.rows.length + (r.watch ? ' <span class="tag w">Watchlist</span>' : r.above ? ' <span class="tag a">Over ' + FLOOR + ', off list</span>' : ' <span class="tag a">Under ' + FLOOR + '</span>') + '</div>' +
       '<h2 id="d-title">' + esc(p.name) + '</h2><div class="chain-list">' + esc(p.category || 'Uncategorised') + ' on ' + esc(p.chains.join(', ')) + '</div>' +
-      '<div class="big num">' + money(iv.value) + '</div><div class="quiet">Implied value (odds-weighted); the middle half of peer errors puts it at ' + money(iv.low) + ' to ' + money(iv.high) + '. If it launches, ' + money(iv.ifLaunched) + ' (' + money(iv.ifLaunched * iv.low / iv.value) + ' to ' + money(iv.ifLaunched * iv.high / iv.value) + '). Listed ' + (iv.days === null ? 'on an unknown date' : age(iv.days) + ' ago') + ' with no token on record.</div>' +
+      '<div class="big num">' + money(iv.value) + '</div><div class="quiet">Implied value (odds-weighted). The middle half of size-curve errors, with the odds held at ' + pctOf(iv.odds) + ', puts it at ' + money(iv.low) + ' to ' + money(iv.high) + '; the rank range below also refits the odds. If it launches, ' + money(iv.ifLaunched) + ' (' + money(iv.ifLaunched * iv.low / iv.value) + ' to ' + money(iv.ifLaunched * iv.high / iv.value) + '). Listed ' + (iv.days === null ? 'on an unknown date' : age(iv.days) + ' ago') + ' with no token on record.</div>' +
       '<h3>How the value is built</h3><table class="mini"><thead><tr><th>Step</th><th class="r">Factor</th><th class="r">Value</th></tr></thead><tbody>' +
       '<tr><td>TVL in the snapshot</td><td></td><td class="r num">' + money(p.tvl_usd) + '</td></tr>' +
       factor('Carry', iv.carry, '7-day TVL ' + (p.change_7d === null ? 'not reported, so none' : (p.change_7d >= 0 ? '+' : '') + p.change_7d.toFixed(2) + '%, kept at half for 4 weeks')) +
