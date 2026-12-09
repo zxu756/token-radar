@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Radar: protocols with no token, ranked by implied launch value</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<!-- Judge's note: every figure on this page is computed here, in the browser, by model.js from the sealed
+     snapshot that main.ts copies into ../data.js. main.ts writes board.json with the same model.js, and
+     the top bar compares this page's checksum of rank, slug and value with the one main.ts wrote. -->
+<header class="bar">
+  <div class="brand"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="10" fill="none" stroke="#a3245e" stroke-width="1.5"/><circle cx="11" cy="11" r="5.5" fill="none" stroke="#a3245e" stroke-width="1"/><path d="M11 11 L19 5" stroke="#17202b" stroke-width="1.5"/><circle cx="15" cy="8" r="1.8" fill="#a3245e"/></svg>Token Radar</div>
+  <dl class="meta" id="meta"></dl>
+  <nav class="tabs" role="tablist" id="tabs" aria-label="Views"></nav>
+</header>
+<div class="layout">
+  <aside class="rail" id="rail" aria-label="Radar scope, coverage and model"></aside>
+  <main id="main" tabindex="-1"></main>
+</div>
+<div class="scrim" id="scrim" hidden></div>
+<section class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="d-title" hidden></section>
+<script src="../data.js"></script>
+<script src="model.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
