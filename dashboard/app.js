@@ -149,6 +149,7 @@
   const x1 = (v) => '×' + v.toFixed(1);
   const pctOf = (v) => Math.round(v * 100) + '%';
 
+  const oddsTerms = (kept) => R.fit.odds.terms.filter((t) => t.kept === kept).map((t) => t.name).join(', ');
   function renderRail(shown) {
     const n = (x) => x.length;
     const parts = [['Ranked here: no token on record', n(R.rows), '#a3245e'], ['Token trades (market cap)', n(R.trading), '#1f5fa8'], ['Token recorded, no market cap', n(R.recorded), '#8fb0d4'], ['Set aside: CEX, staked, bridged', n(R.aside), '#c3cad1']];
@@ -161,11 +162,12 @@
       '<dl class="keys">' + parts.map((p) => '<dt><i style="background:' + p[2] + '"></i>' + p[0] + '</dt><dd class="num">' + p[1] + '</dd>').join('') +
       '<dt><b>Watchlist covered</b></dt><dd class="num ok">' + covered + ' / ' + R.watchlist + '</dd></dl></section>' +
       '<section class="panel"><h2>Value model, fitted and tested on this snapshot</h2>' +
-      '<div class="formula"><b>implied</b> = if launched × odds<br>if launched = e<sup>' + R.fit.a.toFixed(2) + '</sup> × (TVL × 7-day carry)<sup>' + R.fit.b.toFixed(2) + '</sup>, Huber fit on ' + R.fit.n + ' trading peers<br>odds = logistic fit on TVL, days with no token, chains</div>' +
+      '<div class="formula"><b>implied</b> = if launched × odds<br>if launched = e<sup>' + R.fit.a.toFixed(2) + '</sup> × (TVL × 7-day carry)<sup>' + R.fit.b.toFixed(2) + '</sup>, Huber fit on ' + R.fit.n + ' trading peers<br>odds = logistic fit on ' + oddsTerms(true) + '</div>' +
       '<dl class="keys"><dt>5-fold held-out error, curve (flat multiple)</dt><dd class="num ok">' + x1(R.fit.cv.size) + ' (' + x1(R.fit.cv.flat) + ')</dd>' +
       '<dt>Walk-forward: ' + R.fit.wf.train + ' peers before ' + R.fit.wf.split + ', ' + R.fit.wf.test + ' after</dt><dd class="num ok">' + x1(R.fit.wf.size) + ' (' + x1(R.fit.wf.flat) + ')</dd>' +
       '<dt>With category premium</dt><dd class="num">' + x1(R.fit.cv.full) + (R.fit.useCategory ? ', kept' : ', left out') + '</dd><dt>Token odds, held-out AUC</dt><dd class="num ok">' + R.fit.odds.auc.toFixed(2) + '</dd>' +
-      '<dt>Token odds, held-out Brier (guess ' + R.fit.odds.base.toFixed(3) + ')</dt><dd class="num ok">' + R.fit.odds.brier.toFixed(3) + '</dd></dl>' +
+      '<dt>Token odds, held-out Brier (guess ' + R.fit.odds.base.toFixed(3) + ')</dt><dd class="num ok">' + R.fit.odds.brier.toFixed(3) + '</dd>' +
+      R.fit.odds.terms.map((t) => '<dt>Odds term ' + t.name + ': AUC ' + t.without.toFixed(3) + ' without it</dt><dd class="' + (t.kept ? 'ok">kept' : 'down">dropped') + '</dd>').join('') + '</dl>' +
       fitSvg() + '<p>Grey: trading peers. Line: the fit. Magenta: ranked protocols at their launch TVL and implied value.</p></section>';
   }
 
@@ -256,7 +258,7 @@
       '<tr><td>TVL in the snapshot</td><td></td><td class="r num">' + money(p.tvl_usd) + '</td></tr>' +
       factor('Carry', iv.carry, '7-day TVL ' + (p.change_7d === null ? 'not reported, so none' : (p.change_7d >= 0 ? '+' : '') + p.change_7d.toFixed(2) + '%, kept at half for 4 weeks')) +
       '<tr><td>If it launches: size curve at ' + money(iv.launchTvl) + '<div class="psub">e<sup>' + R.fit.a.toFixed(2) + '</sup> × launch TVL<sup>' + R.fit.b.toFixed(2) + '</sup>, Huber fit on ' + R.fit.n + ' trading peers' + (R.fit.useCategory ? ', category premium ×' + iv.premium.toFixed(2) : '') + '</div></td><td></td><td class="r num">' + money(iv.ifLaunched) + '</td></tr>' +
-      '<tr><td>Token odds<div class="psub">logistic fit: ' + (iv.days === null ? 'no listing date' : iv.days + ' days running with no token') + ', ' + p.chains.length + ' chain' + (p.chains.length > 1 ? 's' : '') + ', its TVL</div></td><td class="r num">×' + iv.odds.toFixed(3) + '</td><td></td></tr>' +
+      '<tr><td>Token odds<div class="psub">logistic fit on ' + oddsTerms(true) + ': ' + (iv.days === null ? 'no listing date' : iv.days + ' days with no token') + ', 7-day ' + (p.change_7d === null ? 'n/a' : p.change_7d.toFixed(1) + '%') + '</div></td><td class="r num">×' + iv.odds.toFixed(3) + '</td><td></td></tr>' +
       '<tr><td><b>Implied value</b><div class="psub">Rank ' + r.rankLow + ' to ' + r.rankHigh + ' in 100 bootstrap refits of both fits</div></td><td></td><td class="r num"><b>' + money(iv.value) + '</b></td></tr></tbody></table>' +
       '<p class="quiet">' + (cat ? cat.n + ' ' + esc(p.category) + ' peers trade, led by ' + cat.peers.slice(0, 2).map((q) => esc(q.name) + ' at ' + q.multiple.toFixed(2) + '× TVL').join(' and ') : 'No ' + esc(p.category || '') + ' protocol trades yet') + (R.fit.useCategory ? '; their premium is in the value.' : '; the category premium failed the held-out test, so they are context, not inputs.') + '</p>' +
       '<h3>Farm plan</h3><dl class="facts"><div><dt>Farm on</dt><dd>' + esc(pl.chain) + '</dd></div><div><dt>Capital</dt><dd class="num">' + M.usd(pl.capital) + '</dd></div>' +

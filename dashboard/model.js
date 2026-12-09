@@ -129,7 +129,10 @@
     return x;
   }
   /** Odds features: size, age, reach (chains), a missing listing date, and this week's TVL growth. */
-  const oddsRow = (p, days) => [1, Math.log(p.tvl_usd), Math.log(1 + (days === null ? 365 : days) / 30), Math.log(Math.max(1, p.chains.length)), days === null ? 1 : 0];
+  /** Candidate odds terms; fitOdds keeps each only if dropping it lowers the held-out AUC. */
+  const ODDS_TERMS = ['TVL', 'days with no token', 'chains', 'no listing date', '7-day growth'];
+  const oddsRow = (p, days, keep) => [1, Math.log(p.tvl_usd), Math.log(1 + (days === null ? 365 : days) / 30), Math.log(Math.max(1, p.chains.length)),
+    days === null ? 1 : 0, Math.tanh(finite(p.change_7d, 0) / 20)].filter((_, k) => !k || keep[k - 1]);
   const sigmoid = (z) => 1 / (1 + Math.exp(-z));
   const dot = (u, v) => u.reduce((s, x, i) => s + x * v[i], 0);
 
@@ -156,15 +159,19 @@
   /** Fitted on every protocol the watchlist rule admits (exchanges and staked or bridged products left out). */
   function fitOdds(protocols, asOf) {
     const U = protocols.filter((p) => p.tvl_usd > 0 && setAsideReason(p) === null);
-    const X = U.map((p) => oddsRow(p, ageDays(asOf, p.listed_at))), y = U.map((p) => (tokenStatus(p) === 'none' ? 0 : 1));
-    const beta = logistic(X, y);
-    const held = [], lab = [];
-    for (let k = 0; k < 5; k++) {
-      const b = logistic(X.filter((_, i) => i % 5 !== k), y.filter((_, i) => i % 5 !== k));
-      X.forEach((row, i) => { if (i % 5 === k) { held.push(dot(row, b)); lab.push(y[i]); } });
-    }
-    const brier = held.reduce((s, z, i) => s + (sigmoid(z) - lab[i]) ** 2, 0) / held.length;   // 0.25 is a coin flip
-    return { beta, X, y, n: U.length, withToken: y.filter(Boolean).length, auc: auc(held, lab), brier, base: (lab.filter(Boolean).length / lab.length) * (1 - lab.filter(Boolean).length / lab.length) };
+    const y = U.map((p) => (tokenStatus(p) === 'none' ? 0 : 1));
+    const heldOut = (keep) => {
+      const X = U.map((p) => oddsRow(p, ageDays(asOf, p.listed_at), keep)), held = [], lab = [];
+      for (let k = 0; k < 5; k++) {
+        const b = logistic(X.filter((_, i) => i % 5 !== k), y.filter((_, i) => i % 5 !== k));
+        X.forEach((row, i) => { if (i % 5 === k) { held.push(dot(row, b)); lab.push(y[i]); } });
+      }
+      return { X, auc: auc(held, lab), brier: held.reduce((s, z, i) => s + (sigmoid(z) - lab[i]) ** 2, 0) / held.length };
+    };
+    const all = heldOut(ODDS_TERMS.map(() => true));
+    const terms = ODDS_TERMS.map((name, j) => { const without = heldOut(ODDS_TERMS.map((_, k) => k !== j)).auc; return { name, without, kept: without < all.auc - 0.001 }; });
+    const keep = terms.map((t) => t.kept), fin = heldOut(keep), share = y.filter(Boolean).length / y.length;
+    return { beta: logistic(fin.X, y), keep, terms, full: all.auc, X: fin.X, y, n: U.length, withToken: y.filter(Boolean).length, auc: fin.auc, brier: fin.brier, base: share * (1 - share) };
   }
 
   /** Each row's 5th to 95th percentile rank over 100 bootstrap refits of both the curve and the odds. */
@@ -176,7 +183,7 @@
     for (let d = 0; d < 100; d++) {
       const m = fitModel(draw(fit.n).map((i) => fit.peers[i]));
       const pick = draw(O.X.length), beta = logistic(pick.map((i) => O.X[i]), pick.map((i) => O.y[i]));
-      rows.map((r, i) => ({ i, v: logIfLaunched(m, r.p, r.iv.launchTvl, fit.useCategory) + Math.log(sigmoid(dot(oddsRow(r.p, r.iv.days), beta))) }))
+      rows.map((r, i) => ({ i, v: logIfLaunched(m, r.p, r.iv.launchTvl, fit.useCategory) + Math.log(sigmoid(dot(oddsRow(r.p, r.iv.days, O.keep), beta))) }))
         .sort((u, v) => v.v - u.v || u.i - v.i).forEach((x, k) => ranks[x.i].push(k + 1));
     }
     rows.forEach((r, i) => { const s = ranks[i].sort((u, v) => u - v); r.rankLow = s[5]; r.rankHigh = s[94]; });
@@ -217,7 +224,7 @@
     const days = ageDays(asOf, p.listed_at), c = carry(p.change_7d), launchTvl = p.tvl_usd * c;
     const premium = Math.exp(catPremium(fit, p.category, fit.useCategory));
     const ifLaunched = Math.exp(logIfLaunched(fit, p, launchTvl, fit.useCategory));
-    const odds = sigmoid(dot(oddsRow(p, days), fit.odds.beta));
+    const odds = sigmoid(dot(oddsRow(p, days, fit.odds.keep), fit.odds.beta));
     const value = Math.max(1, Math.round(ifLaunched * odds));
     const cat = fit.byCat[p.category];
     return { days, carry: c, launchTvl, premium, ifLaunched, odds, value, low: Math.round(value * Math.exp(fit.low)), high: Math.round(value * Math.exp(fit.high)), peers: cat ? cat.n : 0 };
