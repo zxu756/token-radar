@@ -74,6 +74,7 @@ tbody tr:last-child td{border-bottom:0}
 tr[data-slug]{cursor:pointer}tr[data-slug]:hover{background:#f6f8fa}tr[aria-current="true"]{background:var(--mwash)}
 .rank{font:600 15px/1 var(--display);color:var(--muted);width:44px}
 .pname{font-weight:600;white-space:nowrap}.psub{font-size:12px;color:var(--muted)}
+.nw{white-space:nowrap}
 .where{max-width:290px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pin{color:#b07a00}
 .tag{display:inline-block;font-size:11px;line-height:16px;padding:0 6px;border-radius:3px;margin-left:6px;font-weight:500}
