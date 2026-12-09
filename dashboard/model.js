@@ -269,7 +269,7 @@
     const gasTx = finite(GAS[chain], 0.25);
     const firstGas = finite(GAS[p.chains[0]], 0.25);
     const hold = iv.days === null ? 45 : iv.days < 180 ? 60 : iv.days < 365 ? 45 : 30;
-    const weeks = Math.ceil(hold / 7);
+    const weeks = Math.floor(hold / 7);   // weekly actions all fall before the exit day
     const txs = 4 + weeks;
     const gas = Math.max(0.5, gasTx * txs);
     const hours = (5 + 10 + 15 + weeks * 10 + Math.ceil(hold / 14) * 5 + 2 + 15) / 60;
