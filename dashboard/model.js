@@ -1,5 +1,5 @@
 /* Token Radar model, run twice: main.ts requires it to write board.json, the page loads it to rebuild
- * the same board, so every number on screen has this code behind it. Implied launch value:
+ * the same board, so every number on screen has this code behind it. Implied value, the rank:
  *   launch TVL  = TVL x carry      carry = (1 + change_7d / 100)^2 within 0.6..1.8: half this week's growth for 4 more weeks
  *   if launched = e^a x launchTVL^b   Huber fit of ln(market cap) on ln(TVL) over the snapshot's trading peers
  *                 (x a category premium only if it lowers the held-out error; tested every run)
@@ -104,16 +104,17 @@
 
   /** 5-fold held-out error (typical factor, e^median|log error|) of a flat multiple, the size curve, and curve plus category. */
   function crossValidate(peers) {
-    const e = { flat: [], size: [], full: [] };
+    const e = { flat: [], size: [], full: [], resSize: [], resFull: [] };
     for (let k = 0; k < 5; k++) {
       const train = peers.filter((_, i) => i % 5 !== k), m = fitModel(train);
       const flat = median(train.map((p) => Math.log(p.mcap_usd / p.tvl_usd)));
       for (const p of peers.filter((_, i) => i % 5 === k)) {
         const y = Math.log(p.mcap_usd), x = Math.log(p.tvl_usd);
         e.flat.push(Math.abs(y - x - flat)); e.size.push(Math.abs(y - m.a - m.b * x)); e.full.push(Math.abs(y - logFair(m, p)));
+        e.resSize.push(y - m.a - m.b * x); e.resFull.push(y - logFair(m, p));   // signed, for the value band
       }
     }
-    return { flat: Math.exp(median(e.flat)), size: Math.exp(median(e.size)), full: Math.exp(median(e.full)) };
+    return { flat: Math.exp(median(e.flat)), size: Math.exp(median(e.size)), full: Math.exp(median(e.full)), resSize: e.resSize, resFull: e.resFull };
   }
 
   /** Solves A x = g by Gaussian elimination with partial pivoting (A is small and square). */
@@ -204,15 +205,16 @@
     const peers = protocols.filter((p) => tokenStatus(p) === 'trading' && p.tvl_usd > 0 && p.category !== 'CEX');
     const m = fitModel(peers);
     const resid = m.ys.map((y, i) => y - m.a - m.b * m.xs[i]);
-    const sorted = [...resid].sort((u, v) => u - v), n = peers.length;
-    const q = (f) => sorted[Math.round(f * (n - 1))];
+    const n = peers.length;
     const my = m.ys.reduce((s, y) => s + y, 0) / n;
     const r2 = 1 - resid.reduce((s, r) => s + r * r, 0) / m.ys.reduce((s, y) => s + (y - my) ** 2, 0);
     for (const c of Object.values(m.byCat)) c.peers = [];
     peers.forEach((p) => m.byCat[p.category].peers.push({ slug: p.slug, name: p.name, tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd, multiple: p.mcap_usd / p.tvl_usd }));
     for (const c of Object.values(m.byCat)) c.peers.sort((u, v) => v.tvl_usd - u.tvl_usd);
     const cv = crossValidate(peers);
-    return { a: m.a, b: m.b, byCat: m.byCat, n, r2, low: q(0.25), high: q(0.75), peers, cv, wf: walkForward(peers), useCategory: cv.full < cv.size, odds: fitOdds(protocols, asOf) };
+    // The value band: the middle half of held-out (5-fold) errors of the curve in use, not in-sample ones.
+    const held = [...(cv.full < cv.size ? cv.resFull : cv.resSize)].sort((u, v) => u - v), hq = (f) => held[Math.round(f * (held.length - 1))];
+    return { a: m.a, b: m.b, byCat: m.byCat, n, r2, low: hq(0.25), high: hq(0.75), peers, cv, wf: walkForward(peers), useCategory: cv.full < cv.size, odds: fitOdds(protocols, asOf) };
   }
 
   /** Walk-forward: fit on the 60% of dated peers DefiLlama listed first, test on the newer 40%. */
@@ -291,7 +293,7 @@
     // On Bitcoin the asset is BTC, whatever the family's usual stablecoin.
     const [action, weekly, asset, risk] = ACTIONS[fam](p.name, usd(capital), chain).map((t) => (chain === 'Bitcoin' ? t.replace(/USDC/g, 'BTC') : t));
     const route = chain === p.chains[0] || p.chains.length < 2
-      ? 'Get ' + usd(capital) + ' of ' + asset + ' onto ' + chain + ', straight from an exchange that withdraws there or over a bridge'
+      ? 'Get ' + usd(capital) + ' of ' + asset + ' onto ' + chain + (p.chains.length > 1 ? ' (the cheapest of its first ' + Math.min(3, p.chains.length) + ' listed chains)' : '') + ', straight from an exchange that withdraws there or over a bridge'
       : 'Farm on ' + chain + ', not ' + p.chains[0] + ': ' + p.name + ' runs on both and a transaction costs about $' + gasTx + ' here against $' + firstGas + ' there. Move ' + usd(capital) + ' of ' + asset + ' to ' + chain;
     const trend = finite(p.change_7d, 0);
     const entry = trend <= -5 ? 'TVL fell ' + Math.abs(trend).toFixed(1) + '% this week, so enter in two halves a week apart'

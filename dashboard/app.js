@@ -11,6 +11,9 @@
   let BY_SLUG = new Map(R.rows.map((r) => [r.p.slug, r]));
   const FLOOR = '$' + Math.round(R.floor / 1e6) + 'M';   // the watchlist floor, read from the snapshot
   const VMAX = R.rows[0].iv.value, VMIN = R.rows[R.rows.length - 1].iv.value;
+  // The scope's rings: the two largest powers of ten inside this board's value range, inner first.
+  const RINGS = [1e9, 1e8, 1e7, 1e6, 1e5].filter((v) => v <= VMAX && v >= VMIN).slice(0, 2);
+  const ringName = (v) => '$' + (v >= 1e6 ? v / 1e6 + 'M' : v / 1e3 + 'K');
 
   function money(v) {
     if (v === null || v === undefined) return 'n/a';
@@ -119,7 +122,7 @@
     const radius = (v) => 10 + (1 - logPos(v)) * (RAD - 14);
     let s = '<svg class="scope" viewBox="-30 -8 380 330" role="img" aria-label="Radar scope of ' + R.rows.length + ' protocols">';
     s += '<g fill="none" stroke="#2c3d4f">';
-    for (const v of [1e8, 1e7]) if (v <= VMAX * 1.05 && v >= VMIN) s += '<circle cx="160" cy="160" r="' + radius(v).toFixed(1) + '"/>';
+    for (const v of RINGS) s += '<circle cx="160" cy="160" r="' + radius(v).toFixed(1) + '"/>';
     s += '<circle cx="160" cy="160" r="' + RAD + '" stroke="#3d5166"/>';
     start.forEach((a) => { s += '<line x1="160" y1="160" x2="' + (cx + RAD * Math.cos(a)).toFixed(1) + '" y2="' + (cy + RAD * Math.sin(a)).toFixed(1) + '"/>'; });
     s += '</g><path class="sweep" d="M160 160 L160 20 A140 140 0 0 1 208 28.5 Z" fill="#a3245e"/><g>';
@@ -138,22 +141,21 @@
       s += '<circle class="blip' + (shown.has(r) ? '' : ' dim') + '" data-slug="' + esc(r.p.slug) + '" tabindex="-1" cx="' + (cx + rad * Math.cos(a)).toFixed(1) + '" cy="' + (cy + rad * Math.sin(a)).toFixed(1) +
         '" r="' + size.toFixed(1) + '" fill="' + colour[scopeOf(r)] + '"><title>#' + r.rank + ' ' + esc(r.p.name) + ': ' + money(r.iv.value) + '</title></circle>';
     }
-    for (const v of [1e8, 1e7]) if (v <= VMAX * 1.05) s += '<text class="ring" text-anchor="middle" x="' + (cx - radius(v)).toFixed(1) + '" y="' + (cy - 3) + '">$' + v / 1e6 + 'M</text>';
     return s + '</svg>';
   }
 
   /* The fit: trading peers (grey), the Huber line (magenta) and the ranked rows on it. */
   function fitSvg() {
     const W = 312, H = 132, x0 = 6.6, x1 = 10.6, y0 = 4.6, y1 = 11;
-    const X = (v) => 26 + ((Math.log10(v) - x0) / (x1 - x0)) * (W - 32), Y = (v) => H - 18 - ((Math.log10(v) - y0) / (y1 - y0)) * (H - 26);
+    const X = (v) => 36 + ((Math.log10(v) - x0) / (x1 - x0)) * (W - 42), Y = (v) => H - 18 - ((Math.log10(v) - y0) / (y1 - y0)) * (H - 26);
     let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="scope" role="img" aria-label="Market cap against TVL for trading peers, with the fitted line">';
     s += '<g stroke="#e6eaed">' + [1e7, 1e8, 1e9, 1e10].map((v) => '<line x1="' + X(v).toFixed(1) + '" x2="' + X(v).toFixed(1) + '" y1="6" y2="' + (H - 18) + '"/>').join('') + '</g>';
     s += '<g font-size="9" fill="#8b96a1">' + [1e7, 1e8, 1e9, 1e10].map((v) => '<text x="' + X(v).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + ['$10M', '$100M', '$1B', '$10B'][Math.round(Math.log10(v)) - 7] + '</text>').join('') +
-      '<text x="2" y="12">mcap ↑</text><text x="' + (W - 2) + '" y="' + (H - 22) + '" text-anchor="end">TVL →</text></g>';
+      [1e6, 1e8, 1e10].map((v) => '<text x="32" y="' + (Y(v) + 3).toFixed(1) + '" text-anchor="end">' + ['$1M', '$100M', '$10B'][(Math.log10(v) - 6) / 2] + '</text>').join('') + '<text x="2" y="9">mcap ↑</text><text x="' + (W - 2) + '" y="' + (H - 22) + '" text-anchor="end">TVL →</text></g>';
     for (const p of R.fit.peers) if (p.mcap_usd > 3e4) s += '<circle cx="' + X(Math.max(4e6, p.tvl_usd)).toFixed(1) + '" cy="' + Y(Math.min(9e10, p.mcap_usd)).toFixed(1) + '" r="2.2" fill="#a5b0ba"/>';
     const line = (t) => Math.exp(R.fit.a + R.fit.b * Math.log(t));
     s += '<line x1="' + X(5e6).toFixed(1) + '" y1="' + Y(line(5e6)).toFixed(1) + '" x2="' + X(3e10).toFixed(1) + '" y2="' + Y(line(3e10)).toFixed(1) + '" stroke="#a3245e" stroke-width="1.5"/>';
-    for (const r of R.rows) s += '<circle cx="' + X(r.iv.launchTvl).toFixed(1) + '" cy="' + Y(r.iv.value).toFixed(1) + '" r="1.6" fill="#a3245e" opacity=".7"/>';
+    for (const r of R.rows) s += '<circle cx="' + X(Math.max(4e6, r.iv.launchTvl)).toFixed(1) + '" cy="' + Y(Math.max(5e4, r.iv.value)).toFixed(1) + '" r="1.6" fill="#a3245e" opacity=".7"/>';
     return s + '</svg>';
   }
   const x1 = (v) => '×' + v.toFixed(1);
@@ -167,7 +169,7 @@
     $('rail').innerHTML =
       '<section class="panel dark"><h2>Scope: ' + shown.size + ' of ' + R.rows.length + ' on screen</h2>' + scopeSvg(shown) +
       '<div class="legend"><span><i style="background:#e0569a"></i>Watchlist</span><span><i style="background:#f2b8d2"></i>Over ' + FLOOR + ', off list</span><span><i style="background:#5f9be0"></i>Under ' + FLOOR + '</span></div>' +
-      '<p>Nearer the centre is a higher implied value; size follows it too. Select a blip to open the protocol.</p></section>' +
+      '<p>Nearer the centre is a higher implied value, and size follows it: ' + (RINGS.length > 1 ? 'the inner ring is ' + ringName(RINGS[0]) + ', the outer ' + ringName(RINGS[1]) : 'the ring is ' + ringName(RINGS[0])) + '. Select a blip to open the protocol.</p></section>' +
       '<section class="panel"><h2>All ' + R.total + ' protocols accounted for</h2><div class="ledger">' + parts.map((p) => '<span style="width:' + (100 * p[1] / R.total).toFixed(2) + '%;background:' + p[2] + '"></span>').join('') + '</div>' +
       '<dl class="keys">' + parts.map((p) => '<dt><i style="background:' + p[2] + '"></i>' + p[0] + '</dt><dd class="num">' + p[1] + '</dd>').join('') +
       '<dt><b>Watchlist covered</b></dt><dd class="num ok">' + covered + ' / ' + R.watchlist + '</dd></dl></section>' +
@@ -175,9 +177,9 @@
       '<div class="formula"><b>implied</b> = if launched × odds<br>if launched = e<sup>' + R.fit.a.toFixed(2) + '</sup> × (TVL × 7-day carry)<sup>' + R.fit.b.toFixed(2) + '</sup>, Huber fit on ' + R.fit.n + ' trading peers<br>odds = logistic fit on ' + oddsTerms(true) + '</div>' +
       '<dl class="keys"><dt>5-fold held-out error, curve (flat multiple)</dt><dd class="num ok">' + x1(R.fit.cv.size) + ' (' + x1(R.fit.cv.flat) + ')</dd>' +
       '<dt title="Fitted on peers listed before ' + R.fit.wf.split + ', tested on those listed after">Walk-forward: ' + R.fit.wf.train + ' fit, ' + R.fit.wf.test + ' tested</dt><dd class="num ok">' + x1(R.fit.wf.size) + ' (' + x1(R.fit.wf.flat) + ')</dd>' +
-      '<dt>With category premium</dt><dd class="num">' + x1(R.fit.cv.full) + (R.fit.useCategory ? ', kept' : ', left out') + '</dd><dt>Token odds, held-out AUC</dt><dd class="num ok">' + R.fit.odds.auc.toFixed(2) + '</dd>' +
+      '<dt>With category premium</dt><dd class="num">' + x1(R.fit.cv.full) + (R.fit.useCategory ? ', kept' : ', left out') + '</dd><dt>Token odds, held-out AUC</dt><dd class="num ok">' + R.fit.odds.auc.toFixed(3) + '</dd>' +
       '<dt>Token odds, held-out Brier (guess ' + R.fit.odds.base.toFixed(3) + ')</dt><dd class="num ok">' + R.fit.odds.brier.toFixed(3) + '</dd>' +
-      R.fit.odds.terms.map((t) => '<dt>Without ' + t.name + ': AUC ' + t.without.toFixed(3) + '</dt><dd class="' + (t.kept ? 'ok">kept' : 'down">dropped') + '</dd>').join('') + '</dl>' +
+      '<dt>All ' + R.fit.odds.terms.length + ' terms: AUC ' + R.fit.odds.full.toFixed(3) + '</dt><dd class="num">baseline</dd>' + R.fit.odds.terms.map((t) => '<dt>Without ' + t.name + ': AUC ' + t.without.toFixed(3) + '</dt><dd class="' + (t.kept ? 'ok">kept' : 'down">dropped') + '</dd>').join('') + '</dl>' +
       fitSvg() + '<p>Grey: trading peers. Line: the fit. Magenta: ranked protocols at their launch TVL and implied value.</p></section>';
   }
 
@@ -200,7 +202,7 @@
     const lens = R.rows.flatMap((r) => r.plan.steps.map((s) => M.stepText(s).length));
     const gate = R.rows.length >= 100 && watch === R.watchlist && R.rows.every((r, i) => r.rank === i + 1 && (!i || r.iv.value <= R.rows[i - 1].iv.value)) && Math.min(...lens) >= 20 && Math.max(...lens) <= 600;
     const item = (ok, b, t) => '<li class="' + (ok ? 'ok' : 'down') + '"><b>' + b + '</b> ' + t + '</li>';
-    return '<ul class="strip">' + item(watch === R.watchlist, watch + '/' + R.watchlist, 'watchlist') + item(true, R.total, 'accounted for') +
+    return '<ul class="strip">' + item(watch === R.watchlist, watch + '/' + R.watchlist, 'watchlist') + item(R.rows.length + R.trading.length + R.recorded.length + R.aside.length === R.total, R.total, 'accounted for') +
       item(R.fit.cv.size < R.fit.cv.flat && R.fit.wf.size < R.fit.wf.flat, x1(R.fit.cv.size) + ' ' + x1(R.fit.wf.size), 'out of sample (flat ' + x1(R.fit.cv.flat) + ' ' + x1(R.fit.wf.flat) + ')') +
       item(R.fit.odds.auc > 0.5, 'AUC ' + R.fit.odds.auc.toFixed(2), 'Brier ' + R.fit.odds.brier.toFixed(3)) + item(gate, gate ? 'Gate passes' : 'Gate fails', R.rows.length + ' rows, ' + Math.min(...lens) + '–' + Math.max(...lens) + ' chars') + '</ul>';
   }
@@ -210,7 +212,7 @@
     const filtered = S.q || S.cat || S.chain || S.scope !== 'all' || S.trend !== 'all' || S.verdict;
     let h = '<h1>' + R.rows.length + ' protocols with no token on record, ranked by implied value</h1>' +
       '<p class="lede">All ' + R.watchlist + ' watchlist protocols plus ' + (R.rows.length - watch) + ' more: ' + off + ' over the ' + FLOOR + ' floor that the house list leaves out and ' + (R.rows.length - watch - off) +
-      ' early ones under it. Implied value is a model estimate, not a price. Keys: / search, j k move, Enter open, c compare, p pin.</p>' + evidence(watch) +
+      ' early ones under it. Implied value is a model estimate, not a price. Keys: / search, j k move, Enter open, c compare, p pin.' + (S.chain ? ' A protocol matches ' + esc(S.chain) + ' if it lists that chain; its plan farms on the cheapest of its first three.' : '') + '</p>' + evidence(watch) +
       '<div class="filters"><label class="field">Search<input id="q" type="search" value="' + esc(S.q) + '" placeholder="Name or chain"></label>' +
       '<label class="field">Category<select id="cat">' + options(tally(R.rows.map((r) => r.p.category || 'Uncategorised')), S.cat, 'All categories') + '</select></label>' +
       '<label class="field">Chain<select id="chain">' + options(tally(R.rows.flatMap((r) => r.p.chains)).filter((c) => c[1] > 1), S.chain, 'All chains') + '</select></label>' +
@@ -229,7 +231,7 @@
       h += '<tr data-slug="' + esc(r.p.slug) + '" tabindex="0"' + (S.p === r.p.slug ? ' aria-current="true"' : '') + '><td class="rank num">' + r.rank + '<div class="psub">' + r.rankLow + '–' + r.rankHigh + '</div></td>' +
         '<td><div class="pname">' + (PINS.has(r.p.slug) ? '<span class="pin">★</span> ' : '') + esc(r.p.name) + tag + '</div><div class="psub where">' + esc(where(r.p)) + '</div></td>' +
         '<td class="r num">' + money(r.p.tvl_usd) + '</td><td class="r">' + pct(r.p.change_7d) + '</td><td class="r num hide-s">' + age(r.iv.days) + '</td>' +
-        '<td><div class="value"><div class="track" title="Middle half of size-curve errors, odds held fixed: ' + money(r.iv.low) + ' to ' + money(r.iv.high) + '"><span class="range" style="left:' + lo.toFixed(1) + '%;width:' + Math.max(1, hi - lo).toFixed(1) + '%"></span><span class="fill" style="width:' + (logPos(r.iv.value) * 100).toFixed(1) + '%"></span></div><b class="num">' + money(r.iv.value) + '</b></div></td>' +
+        '<td><div class="value"><div class="track" title="Middle half of held-out size-curve errors, odds held fixed: ' + money(r.iv.low) + ' to ' + money(r.iv.high) + '"><span class="range" style="left:' + lo.toFixed(1) + '%;width:' + Math.max(1, hi - lo).toFixed(1) + '%"></span><span class="fill" style="width:' + (logPos(r.iv.value) * 100).toFixed(1) + '%"></span></div><b class="num">' + money(r.iv.value) + '</b></div></td>' +
         '<td class="r num hide-s">' + pctOf(r.iv.odds) + '</td><td class="r num">$' + r.plan.exp1k.toFixed(2) + '</td><td>' + verdictChip(r.plan) + '</td></tr>';
     }
     return h + '</tbody></table></div>';
@@ -246,7 +248,7 @@
     const resid = (p) => p.mcap_usd / Math.exp(R.fit.a + R.fit.b * Math.log(p.tvl_usd));
     return '<h1>' + R.trading.length + ' protocols whose token already trades</h1><p class="lede">Kept off the board. The ' + R.fit.n + ' that are not exchanges are the peers the value curve is fitted on.</p>' +
       simpleTable([['Protocol', (p) => '<b>' + esc(p.name) + '</b>'], ['Category', (p) => esc(p.category || '')], ['TVL', (p) => money(p.tvl_usd), 'r num'], ['Market cap', (p) => money(p.mcap_usd), 'r num'], ['Mcap / TVL', (p) => (p.mcap_usd / p.tvl_usd).toFixed(2) + '×', 'r num'], ['Cap against the fit', (p) => (p.category === 'CEX' ? 'exchange, not fitted' : x1(resid(p))), 'r num']], peers) +
-      '<p class="quiet">Another ' + R.recorded.length + ' record a CoinGecko id or symbol but no market cap: they are neither ranked nor fitted.</p>';
+      '<p class="quiet">Another ' + R.recorded.length + ' record a CoinGecko id or symbol but no market cap: they are not ranked and stay out of the size curve, but count as having a token in the odds fit.</p>';
   }
   function renderAside() {
     const list = R.aside.filter((x) => hit(x.p)).sort((a, b) => b.p.tvl_usd - a.p.tvl_usd);
@@ -263,7 +265,7 @@
     const inCmp = compared().includes(p.slug);
     return '<div class="close"><button class="btn" data-pin="' + esc(p.slug) + '">' + (PINS.has(p.slug) ? 'Unpin' : 'Pin') + '</button> <button class="btn" data-cmp="' + esc(p.slug) + '">' + (inCmp ? 'Remove from compare' : 'Add to compare') + '</button> <button class="btn" data-close>Close</button></div><div class="quiet num">Rank ' + r.rank + ' of ' + R.rows.length + (r.watch ? ' <span class="tag w">Watchlist</span>' : r.above ? ' <span class="tag a">Over ' + FLOOR + ', off list</span>' : ' <span class="tag a">Under ' + FLOOR + '</span>') + '</div>' +
       '<h2 id="d-title">' + esc(p.name) + '</h2><div class="chain-list">' + esc(p.category || 'Uncategorised') + ' on ' + esc(p.chains.join(', ')) + '</div>' +
-      '<div class="big num">' + money(iv.value) + '</div><div class="quiet">Implied value (odds-weighted). The middle half of size-curve errors, with the odds held at ' + pctOf(iv.odds) + ', puts it at ' + money(iv.low) + ' to ' + money(iv.high) + '; the rank range below also refits the odds. If it launches, ' + money(iv.ifLaunched) + ' (' + money(iv.ifLaunched * iv.low / iv.value) + ' to ' + money(iv.ifLaunched * iv.high / iv.value) + '). Listed ' + (iv.days === null ? 'on an unknown date' : age(iv.days) + ' ago') + ' with no token on record.</div>' +
+      '<div class="big num">' + money(iv.value) + '</div><div class="quiet">Implied value (odds-weighted). The middle half of held-out size-curve errors, with the odds held at ' + pctOf(iv.odds) + ', puts it at ' + money(iv.low) + ' to ' + money(iv.high) + '; the rank range below also refits the odds. If it launches, ' + money(iv.ifLaunched) + ' (' + money(iv.ifLaunched * iv.low / iv.value) + ' to ' + money(iv.ifLaunched * iv.high / iv.value) + '). Listed ' + (iv.days === null ? 'on an unknown date' : age(iv.days) + ' ago') + ' with no token on record.</div>' +
       '<h3>How the value is built</h3><table class="mini"><thead><tr><th>Step</th><th class="r">Factor</th><th class="r">Value</th></tr></thead><tbody>' +
       '<tr><td>TVL in the snapshot</td><td></td><td class="r num">' + money(p.tvl_usd) + '</td></tr>' +
       factor('Carry', iv.carry, '7-day TVL ' + (p.change_7d === null ? 'not reported, so none' : (p.change_7d >= 0 ? '+' : '') + p.change_7d.toFixed(2) + '%, kept at half for 4 weeks')) +
