@@ -49,9 +49,10 @@ const rows = radar.rows.map((r: any) => ({
   token_status: 'no token on record', watchlist: r.watch, category: r.p.category, chains: r.p.chains,
   tvl_usd: r.p.tvl_usd, change_7d: r.p.change_7d, listed_at: r.p.listed_at, days_without_token: r.iv.days,
   model: {
-    carry: +r.iv.carry.toFixed(4), launch_tvl_usd: Math.round(r.iv.launchTvl), value_if_launched_usd: Math.round(r.iv.ifLaunched),
-    curve: { a: +radar.fit.a.toFixed(4), b: +radar.fit.b.toFixed(4) }, category_premium: +r.iv.premium.toFixed(4), category_peers: r.iv.peers,
-    token_odds: +r.iv.odds.toFixed(4), low_usd: r.iv.low, high_usd: r.iv.high, bootstrap_rank_range: [r.rankLow, r.rankHigh],
+    value_if_launched_usd: Math.round(r.iv.ifLaunched), value_terms: radar.fit.terms.filter((t: any) => t.kept).map((t: any) => t.name),
+    coefficients: radar.fit.value.b.map((b: number) => +b.toFixed(4)), category_peers: r.iv.peers,
+    token_odds: +r.iv.odds.toFixed(4), odds_terms: radar.fit.odds.terms.filter((t: any) => t.kept).map((t: any) => t.name),
+    band_p25_p75_usd: [r.iv.low, r.iv.high], band_p10_p90_usd: [r.iv.low80, r.iv.high80], bootstrap_rank_range: [r.rankLow, r.rankHigh],
   },
   farm: {
     verdict: r.plan.verdict, chain: r.plan.chain, capital_usd: r.plan.capital, gas_usd: +r.plan.gas.toFixed(2), hours: +r.plan.hours.toFixed(2),
@@ -105,6 +106,6 @@ writeFileSync(
 process.stdout.write(
   `token radar: ${radar.total} protocols: ${rows.length} ranked with no token on record (${radar.watchlist} watchlist), ` +
     `${radar.trading.length} trading, ${radar.recorded.length} token recorded, ${radar.aside.length} set aside\n` +
-    `token radar: fit ln(mcap) = ${radar.fit.a.toFixed(3)} + ${radar.fit.b.toFixed(3)} ln(TVL) over ${radar.fit.n} peers, R² ${radar.fit.r2.toFixed(3)}; ` +
+    `token radar: value terms ${radar.fit.terms.filter((t: any) => t.kept).map((t: any) => t.name).join(', ')} over ${radar.fit.n} peers, held-out miss x${radar.fit.best.cv.toFixed(2)} 5-fold, x${radar.fit.best.wf.toFixed(2)} walk-forward; ` +
     `wrote board.json, data.js, dashboard/ (${page.length} files), screenshots/ (${shots.length}) and dossier.json to ${out}\n`,
 );

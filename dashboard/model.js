@@ -1,11 +1,9 @@
 /* Token Radar model, run twice: main.ts writes board.json with it and the page rebuilds the same board.
- *   launch TVL  = TVL x carry, carry = (1 + change_7d / 100)^2 within 0.6..1.8 (this week's growth, two more weeks)
- *   if launched = e^a x launchTVL^b, a Huber fit of ln(market cap) on ln(TVL) over the trading peers
- *   odds        = logistic fit of "records a token"; each term (TVL, days listed, chains, no listing date,
- *                 7-day growth, category, a placebo) stays only if dropping it lowers the held-out AUC
- *   implied     = if launched x odds. Tested every run: the curve against a flat multiple (5-fold, walk-forward),
- *                 the value band's coverage of newer peers, the odds' AUC and Brier; bootstrap refits rank ranges.
- * No protocol is named; exchanges are set aside by name. */
+ *   if launched = Huber fit of ln(market cap) over the trading peers, on the value terms that pass two held-out tests
+ *   odds        = logistic fit of "records a token", on the odds terms that pass the same two tests
+ *   implied     = if launched x odds; its bands are quantiles of held-out errors, checked on peers they were built without
+ * A term stays only if it lowers the error both 5-fold and walk-forward (fit on the peers DefiLlama listed first, test
+ * on the newer); each list ends with a placebo. Bootstrap refits give rank ranges. No protocol is named. */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -18,7 +16,7 @@
   const HOURLY = 25;           // the farmer's time, in dollars an hour, that a plan must pay for
   const SET_ASIDE_CATEGORIES = ['Bridge', 'Canonical Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'CEX'];
   const EXCHANGES = ['Binance', 'Coinbase', 'Bybit', 'Kraken', 'Bitget', 'OKX', 'Bitfinex', 'Gemini'];
-  const VERSIONED = /\s(?:v|V)?\d+(?:\.\d+)?$/;
+  const VERSIONED = /\s(?:[vV]\d+(?:\.\d+)*|\d+\.\d+)$/;   // V2, v3.1 or 2.0; a bare number is a name
   const PRODUCT_WORD = /\b(?:wrapped|staked|staking)\b/i;
   // Rough cost of one transaction in US dollars, by chain. Unknown chains get 0.25.
   const GAS = { Ethereum: 4, Bitcoin: 3, Tron: 1, Binance: 0.1, Avalanche: 0.05, Polygon: 0.02, Solana: 0.01, Sui: 0.01,
@@ -69,57 +67,83 @@
     return 'other';
   }
 
-  /** Huber regression of ys on xs by reweighted least squares: a peer far off the line counts less. */
-  function huberLine(xs, ys) {
-    let w = xs.map(() => 1), a = 0, b = 0;
+  /** Huber regression by reweighted least squares: a peer far off the fit counts less. */
+  function huber(X, y) {
+    let w = y.map(() => 1), b;
     for (let it = 0; it < 40; it++) {
-      let sw = 0, sx = 0, sy = 0, sxy = 0, sxx = 0;
-      for (let i = 0; i < xs.length; i++) { sw += w[i]; sx += w[i] * xs[i]; sy += w[i] * ys[i]; }
-      const mx = sx / sw, my = sy / sw;
-      for (let i = 0; i < xs.length; i++) { sxy += w[i] * (xs[i] - mx) * (ys[i] - my); sxx += w[i] * (xs[i] - mx) ** 2; }
-      b = sxy / sxx; a = my - b * mx;
-      const abs = xs.map((x, i) => Math.abs(ys[i] - a - b * x));
-      const c = 1.345 * 1.4826 * (median(abs) || 1);
-      w = abs.map((r) => (r <= c ? 1 : c / r));
+      const A = X[0].map(() => X[0].map(() => 0)), g = X[0].map(() => 0);
+      X.forEach((r, i) => r.forEach((u, a) => { g[a] += w[i] * u * y[i]; r.forEach((v, c) => { A[a][c] += w[i] * u * v; }); }));
+      A.forEach((r, a) => { r[a] += 1e-6; });
+      b = solve(A, g);
+      const abs = X.map((r, i) => Math.abs(y[i] - dot(r, b))), c = 1.345 * 1.4826 * (median(abs) || 1);
+      w = abs.map((e) => (e <= c ? 1 : c / e));
     }
-    return { a, b };
+    return b;
   }
 
-  /** The size curve and each category's shrunk residual, from one set of trading peers. */
-  function fitModel(peers) {
-    const xs = peers.map((p) => Math.log(p.tvl_usd)), ys = peers.map((p) => Math.log(p.mcap_usd));
-    const { a, b } = huberLine(xs, ys);
-    const byCat = {};
-    peers.forEach((p, i) => {
-      const c = byCat[p.category] || (byCat[p.category] = { n: 0, sum: 0 });
-      c.n++; c.sum += ys[i] - a - b * xs[i];
-    });
-    for (const c of Object.values(byCat)) c.premium = Math.max(-1, Math.min(1, (c.n / (c.n + SHRINK)) * (c.sum / c.n)));
-    return { a, b, byCat, xs, ys };
-  }
-  const catPremium = (m, category, use) => (use && m.byCat[category] ? m.byCat[category].premium : 0);
-  const logFair = (m, p) => m.a + m.b * Math.log(p.tvl_usd) + catPremium(m, p.category, true);
-
-  /** 5-fold held-out error (e^median|log error|) of a flat multiple, the curve, and curve plus category. */
-  function crossValidate(peers) {
-    const e = { flat: [], size: [], full: [], resSize: [], resFull: [] };
-    for (let k = 0; k < 5; k++) {
-      const train = peers.filter((_, i) => i % 5 !== k), m = fitModel(train);
-      const flat = median(train.map((p) => Math.log(p.mcap_usd / p.tvl_usd)));
-      for (const p of peers.filter((_, i) => i % 5 === k)) {
-        const y = Math.log(p.mcap_usd), x = Math.log(p.tvl_usd);
-        e.flat.push(Math.abs(y - x - flat)); e.size.push(Math.abs(y - m.a - m.b * x)); e.full.push(Math.abs(y - logFair(m, p)));
-        e.resSize.push(y - m.a - m.b * x); e.resFull.push(y - logFair(m, p));   // signed, for the value band
-      }
-    }
-    return { flat: Math.exp(median(e.flat)), size: Math.exp(median(e.size)), full: Math.exp(median(e.full)), resSize: e.resSize, resFull: e.resFull };
-  }
-
-  /** Candidate odds terms; fitOdds keeps each only if dropping it lowers the held-out AUC. */
-  const ODDS_TERMS = ['TVL', 'days listed', 'chains', 'no listing date', '7-day growth', 'category', 'placebo noise'];
+  /** Value terms, tried in this order on top of a flat multiple of TVL; category enters as a shrunk premium. */
+  const VALUE_TERMS = ['size curve (TVL)', '7-day growth', 'category', 'days listed', 'chain count', 'placebo noise'];
   const noise = (slug) => { let h = 7; for (const c of slug) h = (h * 131 + c.charCodeAt(0)) % 100003; return h / 100003 - 0.5; };
-  const oddsRow = (p, days, keep, cats) => [1, Math.log(p.tvl_usd), Math.log(1 + (days === null ? 365 : days) / 30), Math.log(Math.max(1, p.chains.length)),
-    days === null ? 1 : 0, Math.tanh(finite(p.change_7d, 0) / 20), cats[p.category] ?? cats._, noise(p.slug)].filter((_, k) => !k || keep[k - 1]);
+  const growth = (p) => Math.max(-1, Math.min(1, finite(p.change_7d, 0) / 100));   // the 7-day change as a fraction, within ±100%
+  const vCols = (p, asOf, keep) => [1, Math.log(p.tvl_usd), growth(p), 0, Math.log(1 + (ageDays(asOf, p.listed_at) ?? 365) / 30),
+    Math.log(Math.max(1, p.chains.length)), noise(p.slug)].filter((_, k) => !k || (k !== 3 && keep[k - 1]));
+  /** One value fit: ln market cap on the kept columns (TVL's slope held at 1 until the size curve is in), then each category's shrunk residual. */
+  function fitValue(peers, keep, asOf) {
+    const X = peers.map((p) => vCols(p, asOf, keep)), y = peers.map((p) => Math.log(p.mcap_usd) - (keep[0] ? 0 : Math.log(p.tvl_usd)));
+    const b = huber(X, y), byCat = {};
+    peers.forEach((p, i) => { const c = byCat[p.category] || (byCat[p.category] = { n: 0, sum: 0 }); c.n++; c.sum += y[i] - dot(X[i], b); });
+    for (const c of Object.values(byCat)) c.premium = keep[2] ? Math.max(-1, Math.min(1, (c.n / (c.n + SHRINK)) * (c.sum / c.n))) : 0;
+    return { b, byCat, keep };
+  }
+  /** ln value if launched under one value fit. */
+  const lnCap = (m, p, asOf) => dot(vCols(p, asOf, m.keep), m.b) + (m.keep[0] ? 0 : Math.log(p.tvl_usd)) + (m.byCat[p.category] ? m.byCat[p.category].premium : 0);
+  /** Signed errors in ln market cap: every peer held out once in 5 folds, or, given `test`, newer peers after a fit on `peers`. */
+  function errors(peers, keep, asOf, test) {
+    if (test) { const m = fitValue(peers, keep, asOf); return test.map((p) => Math.log(p.mcap_usd) - lnCap(m, p, asOf)); }
+    const e = [];
+    for (let k = 0; k < 5; k++) { const m = fitValue(peers.filter((_, i) => i % 5 !== k), keep, asOf); peers.forEach((p, i) => { if (i % 5 === k) e[i] = Math.log(p.mcap_usd) - lnCap(m, p, asOf); }); }
+    return e;
+  }
+  const miss = (e) => Math.exp(median(e.map(Math.abs)));
+  const quant = (v, f) => [...v].sort((x, y) => x - y)[Math.round(f * (v.length - 1))];
+  const BANDS = [[0.25, 0.75], [0.1, 0.9]];   // printed as 50% and 80% bands
+  const inside = (band, e) => BANDS.map(([lo, hi]) => e.filter((x) => x >= quant(band, lo) && x <= quant(band, hi)).length);
+  /** The walk-forward split: the dated 60% DefiLlama listed first, and the newer 40%. */
+  function split(rows) {
+    const d = rows.filter((p) => p.listed_at).sort((u, v) => (u.listed_at < v.listed_at ? -1 : u.listed_at > v.listed_at ? 1 : u.slug < v.slug ? -1 : 1)), cut = Math.floor(d.length * 0.6);
+    return [d.slice(0, cut), d.slice(cut)];
+  }
+
+  /** Peers, the value terms that pass both tests, the bands and how honest they are, and the odds model. */
+  function fitPeers(protocols, asOf) {
+    const peers = protocols.filter((p) => tokenStatus(p) === 'trading' && p.tvl_usd > 0 && p.category !== 'CEX');
+    const [old, neu] = split(peers);
+    const test = (keep) => ({ cv: miss(errors(peers, keep, asOf)), wf: miss(errors(old, keep, asOf, neu)) });
+    let keep = VALUE_TERMS.map(() => false), best = test(keep);
+    const terms = [{ name: 'flat multiple of TVL', ...best }];
+    VALUE_TERMS.forEach((name, j) => {
+      const k = keep.map((v, i) => v || i === j), t = test(k), kept = t.cv < best.cv && t.wf < best.wf;
+      terms.push({ name, ...t, kept });
+      if (kept) { keep = k; best = t; }
+    });
+    // Bands: quantiles of the chosen fit's 5-fold errors. Their honesty: each checked on peers its band was built without.
+    const q = [0.1, 0.25, 0.75, 0.9].map((f) => quant(errors(peers, keep, asOf), f)), cvIn = [0, 0];
+    for (let k = 0; k < 5; k++) {
+      const tr = peers.filter((_, i) => i % 5 !== k);
+      inside(errors(tr, keep, asOf), errors(tr, keep, asOf, peers.filter((_, i) => i % 5 === k))).forEach((n, b) => { cvIn[b] += n; });
+    }
+    const wfIn = inside(errors(old, keep, asOf), errors(old, keep, asOf, neu)), value = fitValue(peers, keep, asOf);
+    for (const c of Object.values(value.byCat)) c.peers = [];
+    peers.forEach((p) => value.byCat[p.category].peers.push({ name: p.name, tvl: p.tvl_usd, multiple: p.mcap_usd / p.tvl_usd }));
+    for (const c of Object.values(value.byCat)) c.peers.sort((u, v) => v.tvl - u.tvl);
+    return { asOf, value, keep, terms, best, q, honest: BANDS.map((_, b) => ({ cv: cvIn[b] / peers.length, wf: wfIn[b] / neu.length })),
+      n: peers.length, old: old.length, neu: neu.length, split: neu[0].listed_at, peers, odds: fitOdds(protocols, asOf) };
+  }
+
+  /** Odds terms, added in this order on top of the base rate; no-token age carries a flag for an unknown listing day. */
+  const ODDS_TERMS = ['TVL', 'no-token age', '7-day growth', 'category', 'chain count', 'placebo noise'];
+  const oddsRow = (p, days, keep, cats) => [[1], [Math.log(p.tvl_usd)], [Math.log(1 + (days ?? 365) / 30), days === null ? 1 : 0], [growth(p)],
+    [cats[p.category] ?? cats._], [Math.log(Math.max(1, p.chains.length))], [noise(p.slug)]].filter((_, k) => !k || keep[k - 1]).flat();
   const sigmoid = (z) => 1 / (1 + Math.exp(-z));
   const dot = (u, v) => u.reduce((s, x, i) => s + x * v[i], 0);
 
@@ -143,26 +167,31 @@
     scores.forEach((s, i) => { if (!labels[i]) return; scores.forEach((t, j) => { if (labels[j]) return; pairs++; hit += s > t ? 1 : s === t ? 0.5 : 0; }); });
     return pairs ? hit / pairs : 0.5;
   }
-  /** Fitted on every protocol the set-aside rule admits; watchlist members it would set aside are ranked, not fitted. */
+  /** Fitted on every protocol the set-aside rule admits; a term stays only if it lowers the Brier score 5-fold and walk-forward. */
   function fitOdds(protocols, asOf) {
     const U = protocols.filter((p) => p.tvl_usd > 0 && setAsideReason(p) === null);
-    const y = U.map((p) => (tokenStatus(p) === 'none' ? 0 : 1)), days = U.map((p) => ageDays(asOf, p.listed_at));
-    // Held out in 5 folds; the category term's rates come from each fold's training rows only.
-    const heldOut = (keep) => {
-      const held = [], lab = [];
-      for (let k = 0; k < 5; k++) {
-        const ty = y.filter((_, i) => i % 5 !== k), cats = catRates(U.filter((_, i) => i % 5 !== k), ty);
-        const b = logistic(U.map((p, i) => oddsRow(p, days[i], keep, cats)).filter((_, i) => i % 5 !== k), ty);
-        U.forEach((p, i) => { if (i % 5 === k) { held.push(dot(oddsRow(p, days[i], keep, cats), b)); lab.push(y[i]); } });
-      }
-      return { auc: auc(held, lab), brier: held.reduce((s, z, i) => s + (sigmoid(z) - lab[i]) ** 2, 0) / held.length };
+    const lab = (p) => (tokenStatus(p) === 'none' ? 0 : 1), days = (p) => ageDays(asOf, p.listed_at);
+    // Scores `rows` with a fit on `train`; category rates come from the training rows only.
+    const score = (train, rows, keep) => {
+      const ty = train.map(lab), cats = catRates(train, ty), b = logistic(train.map((p) => oddsRow(p, days(p), keep, cats)), ty);
+      return rows.map((p) => sigmoid(dot(oddsRow(p, days(p), keep, cats), b)));
     };
-    const all = heldOut(ODDS_TERMS.map(() => true));
-    const terms = ODDS_TERMS.map((name, j) => { const without = heldOut(ODDS_TERMS.map((_, k) => k !== j)).auc; return { name, without, kept: without < all.auc - 0.001 }; });
-    const keep = terms.map((t) => t.kept), fin = heldOut(keep), share = y.filter(Boolean).length / y.length;
-    const cats = catRates(U, y), X = U.map((p, i) => oddsRow(p, days[i], keep, cats));
-    return { beta: logistic(X, y), keep, cats, terms, full: all.auc, X, y, n: U.length, withToken: y.filter(Boolean).length, auc: fin.auc, brier: fin.brier, base: share * (1 - share),
-      noDate: [y.filter((t, i) => t && days[i] === null).length, days.filter((d) => d === null).length] };
+    const grade = (s, rows) => ({ brier: s.reduce((t, v, i) => t + (v - lab(rows[i])) ** 2, 0) / s.length, auc: auc(s, rows.map(lab)) });
+    const [old, neu] = split(U), past = U.filter((p) => !p.listed_at).concat(old);   // undated protocols count as older
+    const test = (keep) => {
+      const s = [];
+      for (let k = 0; k < 5; k++) score(U.filter((_, i) => i % 5 !== k), U.filter((_, i) => i % 5 === k), keep).forEach((v, j) => { s[k + 5 * j] = v; });
+      return { cv: grade(s, U), wf: grade(score(past, neu, keep), neu) };
+    };
+    let keep = ODDS_TERMS.map(() => false), best = test(keep);
+    const terms = [{ name: 'base rate', ...best }];
+    ODDS_TERMS.forEach((name, j) => {
+      const k = keep.map((v, i) => v || i === j), t = test(k), kept = t.cv.brier < best.cv.brier && t.wf.brier < best.wf.brier;
+      terms.push({ name, ...t, kept });
+      if (kept) { keep = k; best = t; }
+    });
+    const y = U.map(lab), cats = catRates(U, y), X = U.map((p) => oddsRow(p, days(p), keep, cats)), w = y.filter(Boolean).length;
+    return { beta: logistic(X, y), keep, cats, terms, best, X, y, n: U.length, withToken: w, neu: neu.length, noDate: [U.filter((p) => !p.listed_at && lab(p)).length, U.filter((p) => !p.listed_at).length] };
   }
   /** Each category's token rate, shrunk toward the overall rate by two pseudo-protocols, as log-odds. */
   function catRates(rows, ys) {
@@ -172,64 +201,30 @@
     return out;
   }
 
-  /** Each row's rank range over 100 bootstrap refits of both the curve and the odds: the middle 90 draws. */
+  /** Each row's rank range over 100 bootstrap refits of both fits: the middle 90 draws. */
   function rankRanges(rows, fit) {
     let seed = 20261114;
     const next = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed / 4294967296; };
     const draw = (n) => Array.from({ length: n }, () => Math.floor(next() * n));
     const ranks = rows.map(() => []), O = fit.odds;
     for (let d = 0; d < 100; d++) {
-      const m = fitModel(draw(fit.n).map((i) => fit.peers[i]));
+      const m = fitValue(draw(fit.n).map((i) => fit.peers[i]), fit.keep, fit.asOf);
       const pick = draw(O.X.length), beta = logistic(pick.map((i) => O.X[i]), pick.map((i) => O.y[i]));
-      rows.map((r, i) => ({ i, v: logIfLaunched(m, r.p, r.iv.launchTvl, fit.useCategory) + Math.log(sigmoid(dot(oddsRow(r.p, r.iv.days, O.keep, O.cats), beta))) }))
+      rows.map((r, i) => ({ i, v: lnCap(m, r.p, fit.asOf) + Math.log(sigmoid(dot(oddsRow(r.p, r.iv.days, O.keep, O.cats), beta))) }))
         .sort((u, v) => v.v - u.v || u.i - v.i).forEach((x, k) => ranks[x.i].push(k + 1));
     }
     rows.forEach((r, i) => { const s = ranks[i].sort((u, v) => u - v); r.rankLow = s[5]; r.rankHigh = s[94]; });   // draws 6 to 95 of 100 sorted: 90 of them
   }
 
-  /** Peers, the fitted curve, its held-out test and the odds model, all from the snapshot. */
-  function fitPeers(protocols, asOf) {
-    const peers = protocols.filter((p) => tokenStatus(p) === 'trading' && p.tvl_usd > 0 && p.category !== 'CEX');
-    const m = fitModel(peers);
-    const resid = m.ys.map((y, i) => y - m.a - m.b * m.xs[i]);
-    const n = peers.length;
-    const my = m.ys.reduce((s, y) => s + y, 0) / n;
-    const r2 = 1 - resid.reduce((s, r) => s + r * r, 0) / m.ys.reduce((s, y) => s + (y - my) ** 2, 0);
-    for (const c of Object.values(m.byCat)) c.peers = [];
-    peers.forEach((p) => m.byCat[p.category].peers.push({ slug: p.slug, name: p.name, tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd, multiple: p.mcap_usd / p.tvl_usd }));
-    for (const c of Object.values(m.byCat)) c.peers.sort((u, v) => v.tvl_usd - u.tvl_usd);
-    const cv = crossValidate(peers);
-    // The value band: the middle half of held-out (5-fold) errors of the curve in use.
-    const held = [...(cv.full < cv.size ? cv.resFull : cv.resSize)].sort((u, v) => u - v), hq = (f) => held[Math.round(f * (held.length - 1))];
-    return { a: m.a, b: m.b, byCat: m.byCat, n, r2, low: hq(0.25), high: hq(0.75), peers, cv, wf: walkForward(peers), useCategory: cv.full < cv.size, odds: fitOdds(protocols, asOf) };
-  }
-
-  /** Walk-forward: fit on the 60% of dated peers DefiLlama listed first, test on the newer 40%. */
-  function walkForward(peers) {
-    const dated = peers.filter((p) => p.listed_at).sort((u, v) => (u.listed_at < v.listed_at ? -1 : 1));
-    const cut = Math.floor(dated.length * 0.6), old = dated.slice(0, cut), m = fitModel(old);
-    const flat = median(old.map((p) => Math.log(p.mcap_usd / p.tvl_usd)));
-    const err = (f) => Math.exp(median(dated.slice(cut).map((p) => Math.abs(Math.log(p.mcap_usd) - f(Math.log(p.tvl_usd))))));
-    // Band honesty: a size-curve band built on the older peers' held-out errors, checked on the newer ones.
-    const held = [...crossValidate(old).resSize].sort((u, v) => u - v), q = (f) => held[Math.round(f * (held.length - 1))];
-    const inBand = dated.slice(cut).filter((p) => Math.abs(Math.log(p.mcap_usd) - m.a - m.b * Math.log(p.tvl_usd) - (q(0.25) + q(0.75)) / 2) <= (q(0.75) - q(0.25)) / 2).length;
-    return { size: err((x) => m.a + m.b * x), flat: err((x) => x + flat), train: cut, test: dated.length - cut, split: dated[cut].listed_at, inBand };
-  }
-
-  /** This week's TVL growth compounded for two more weeks: the TVL a launch would meet. */
-  const carry = (change7d) => Math.min(1.8, Math.max(0.6, (1 + finite(change7d, 0) / 100) ** 2));
-  /** ln value if launched: the curve at the launch TVL, plus any category premium. */
-  const logIfLaunched = (m, p, launchTvl, use) => m.a + m.b * Math.log(launchTvl) + catPremium(m, p.category, use);
-
-  /** Implied value = value if it launches x the fitted odds that a protocol like it records a token. */
+  /** Implied value = value if it launches x the fitted odds. `base` and `parts` rebuild the if-launched value factor by factor. */
   function impliedValue(p, fit, asOf) {
-    const days = ageDays(asOf, p.listed_at), c = carry(p.change_7d), launchTvl = p.tvl_usd * c;
-    const premium = Math.exp(catPremium(fit, p.category, fit.useCategory));
-    const ifLaunched = Math.exp(logIfLaunched(fit, p, launchTvl, fit.useCategory));
-    const odds = sigmoid(dot(oddsRow(p, days, fit.odds.keep, fit.odds.cats), fit.odds.beta));
-    const value = Math.max(1, Math.round(ifLaunched * odds));
-    const cat = fit.byCat[p.category];
-    return { days, carry: c, launchTvl, premium, ifLaunched, odds, value, low: Math.round(value * Math.exp(fit.low)), high: Math.round(value * Math.exp(fit.high)), peers: cat ? cat.n : 0 };
+    const days = ageDays(asOf, p.listed_at), m = fit.value, x = vCols(p, asOf, m.keep), cat = m.byCat[p.category];
+    const ifLaunched = Math.exp(lnCap(m, p, asOf)), odds = sigmoid(dot(oddsRow(p, days, fit.odds.keep, fit.odds.cats), fit.odds.beta));
+    const value = Math.max(1, Math.round(ifLaunched * odds)), band = fit.q.map((q) => Math.round(value * Math.exp(q)));
+    const names = VALUE_TERMS.filter((_, k) => k !== 2 && m.keep[k]), parts = [];
+    for (let j = m.keep[0] ? 2 : 1; j < x.length; j++) parts.push({ name: names[j - 1], f: Math.exp(m.b[j] * x[j]) });
+    if (m.keep[2]) parts.push({ name: 'category', f: Math.exp(cat ? cat.premium : 0) });
+    return { days, ifLaunched, odds, value, low80: band[0], low: band[1], high: band[2], high80: band[3], base: Math.exp(m.b[0] + (m.keep[0] ? m.b[1] * x[1] : Math.log(p.tvl_usd))), parts, peers: cat ? cat.n : 0 };
   }
 
   /** The cheapest of the first three chains, in DefiLlama's order. */
@@ -345,7 +340,7 @@
   }
 
   // The API (solve, below, is hoisted).
-  return { buildRadar, checksum, stepText, stepFull, usd };
+  return { buildRadar, checksum, stepText, stepFull, usd, lnCap };
 
   /** Solves A x = g by Gaussian elimination with partial pivoting (A is small and square). */
   function solve(A, g) {
