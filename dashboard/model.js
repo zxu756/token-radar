@@ -5,7 +5,7 @@
  *                 (x a category premium only if it lowers the held-out error; tested every run)
  *   odds        = logistic fit of "records a token"; each candidate term (TVL, days listed, chains,
  *                 no listing date, 7-day growth, category) is kept only if it lifts the held-out AUC
- *   implied     = if launched x odds, with TVL, 7-day growth (via carry) and time listed entering through the curve and the kept odds terms
+ *   implied     = if launched x odds, with TVL and 7-day growth (via carry) entering through the curve, and time listed only through the kept odds terms
  * Every run tests the curve against one flat multiple (5-fold and walk-forward) and the odds (held-out AUC,
  * Brier), and refits both on bootstrap draws for rank ranges. No protocol is named; exchanges are set aside by name. */
 (function (root, factory) {
