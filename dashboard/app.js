@@ -1,5 +1,5 @@
 /* Token Radar page: rebuilds board.json's board with model.js, then draws the scope, the fit, the board,
- * the detail drawer, compare and the sandbox. State lives in the URL hash, so every view is a link. */
+ * the detail drawer, compare, pins, keys and the sandbox. State lives in the URL hash, so every view is a link. */
 (function () {
   'use strict';
   const M = window.RadarModel;
@@ -283,7 +283,7 @@
     const list = compared().map((s) => BY_SLUG.get(s));
     if (!list.length) return '<h1>Compare protocols</h1><p class="lede">Open a protocol on the board and choose Add to compare. Up to four sit side by side here.</p>';
     const rows = [['Rank', (r) => r.rank + ' of ' + R.rows.length], ['Category', (r) => esc(r.p.category || '')], ['TVL', (r) => money(r.p.tvl_usd)], ['7-day TVL', (r) => pct(r.p.change_7d)],
-      ['No token for', (r) => age(r.iv.days)], ['Carry', (r) => '×' + r.iv.carry.toFixed(3)], ['Launch TVL', (r) => money(r.iv.launchTvl)],
+      ['No token for', (r) => age(r.iv.days)], ['Carry', (r) => '×' + r.iv.carry.toFixed(3)], ['Launch TVL', (r) => money(r.iv.launchTvl)], ['If it launches', (r) => money(r.iv.ifLaunched)],
       ['Implied value', (r) => '<b>' + money(r.iv.value) + '</b>'], ['Range', (r) => money(r.iv.low) + ' to ' + money(r.iv.high)], ['Token odds', (r) => pctOf(r.iv.odds)],
       ['Farm verdict', (r) => verdictChip(r.plan).split('<div')[0]], ['Farm on', (r) => esc(r.plan.chain)], ['Capital', (r) => M.usd(r.plan.capital)], ['Gas', (r) => M.usd(r.plan.gas) + ', ' + r.plan.txs + ' transactions'],
       ['Your time', (r) => r.plan.hours.toFixed(1) + ' hours over ' + r.plan.hold + ' days'], ['Expected per $1,000', (r) => M.usd(r.plan.exp1k)], ['Expected payoff', (r) => M.usd(r.plan.ev)], ['Break-even deposit', (r) => M.usd(r.plan.breakEven)]];

@@ -262,7 +262,8 @@
   };
 
   /** A farm plan from the protocol's own record and the model: chain, size, gas, hours and what it pays an hour.
-   *  `o` holds the two assumptions a reader may change in the page: the user share and the hourly rate. */
+   *  `o` holds the snapshot day (day 0 of every timeline) and the two assumptions a reader may change in
+   *  the page: the user share and the hourly rate. */
   function farmPlan(p, iv, o) {
     const USER_SHARE = o.userShare, HOURLY = o.hourly;
     const fam = family(p.category);
