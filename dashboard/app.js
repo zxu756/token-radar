@@ -195,15 +195,16 @@
     for (const v of list) m.set(v, (m.get(v) || 0) + 1);
     return [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
   }
-  const verdictChip = (pl) => '<span class="verdict v' + VERDICTS.indexOf(pl.verdict) + '">' + pl.verdict + '</span><div class="psub nw">' + esc(pl.chain) + (S.chain && S.chain !== pl.chain ? ' (cheaper gas)' : '') + ', ' + (pl.verdict === 'Watch' ? 'needs ' + M.usd(pl.need) : M.usd(pl.capital)) + '</div>';
+  const verdictChip = (pl) => '<span class="verdict v' + VERDICTS.indexOf(pl.verdict) + '">' + pl.verdict + '</span><div class="psub nw">' + esc(pl.chain) + (S.chain && S.chain !== pl.chain ? ' (plan chain)' : '') + ', ' + (pl.verdict === 'Watch' ? 'needs ' + M.usd(pl.need) : M.usd(pl.capital)) + '</div>';
   /** The evidence strip: each claim the board makes, checked in this page on every load. */
   function evidence(watch) {
     const lens = R.rows.flatMap((r) => r.plan.steps.map((s) => M.stepFull(s).length));
-    const gate = R.rows.length >= 100 && watch === R.watchlist && R.rows.every((r, i) => r.rank === i + 1 && (!i || r.iv.value <= R.rows[i - 1].iv.value)) && Math.min(...lens) >= 20 && Math.max(...lens) <= 600;
+    const gate = R.rows.length >= 100 && watch === R.watchlist && R.rows.every((r, i) => r.rank === i + 1 && (!i || r.iv.value <= R.rows[i - 1].iv.value)) && Math.min(...lens) >= 20 && Math.max(...lens) <= 600 &&
+      R.rows.every((r) => r.plan.steps.every((s) => s.day && s.min >= 0) && Math.abs(r.plan.steps.reduce((t, s) => t + s.min, 0) - r.plan.hours * 60) < 0.01);   // every plan dated, its minutes adding up
     const item = (ok, b, t) => '<li class="' + (ok ? 'ok' : 'down') + '"><b>' + b + '</b> ' + t + '</li>';
     return '<ul class="strip">' + item(watch === R.watchlist, watch + '/' + R.watchlist, 'watchlist') + item(R.rows.length + R.trading.length + R.recorded.length + R.aside.length === R.total, R.total, 'accounted for') +
       item(R.fit.cv.size < R.fit.cv.flat && R.fit.wf.size < R.fit.wf.flat, x1(R.fit.cv.size) + ' ' + x1(R.fit.wf.size), 'out of sample (flat ' + x1(R.fit.cv.flat) + ' ' + x1(R.fit.wf.flat) + ')') +
-      item(R.fit.odds.auc > 0.5, 'AUC ' + R.fit.odds.auc.toFixed(2), 'Brier ' + R.fit.odds.brier.toFixed(3)) + item(gate, gate ? 'Gate passes' : 'Gate fails', R.rows.length + ' rows, ' + Math.min(...lens) + '–' + Math.max(...lens) + ' chars') + '</ul>';
+      item(R.fit.odds.auc > 0.5, 'AUC ' + R.fit.odds.auc.toFixed(2), 'Brier ' + R.fit.odds.brier.toFixed(3)) + item(gate, gate ? 'Gate passes' : 'Gate fails', R.rows.length + ' dated plans, ' + Math.min(...lens) + '–' + Math.max(...lens) + ' chars') + '</ul>';
   }
   function renderBoard(rows) {
     const watch = R.rows.filter((r) => r.watch).length, off = R.rows.filter((r) => scopeOf(r) === 'offlist').length;
