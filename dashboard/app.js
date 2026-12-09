@@ -122,8 +122,7 @@
     for (const v of [1e8, 3e7, 1e7, 3e6]) if (v <= VMAX * 1.05 && v >= VMIN) s += '<circle cx="160" cy="160" r="' + radius(v).toFixed(1) + '"/>';
     s += '<circle cx="160" cy="160" r="' + RAD + '" stroke="#3d5166"/>';
     start.forEach((a) => { s += '<line x1="160" y1="160" x2="' + (cx + RAD * Math.cos(a)).toFixed(1) + '" y2="' + (cy + RAD * Math.sin(a)).toFixed(1) + '"/>'; });
-    s += '</g><path class="sweep" d="M160 160 L160 20 A140 140 0 0 1 208 28.5 Z" fill="#a3245e"/><g font-size="9" fill="#7f93a6">';
-    for (const v of [1e8, 3e7, 1e7]) if (v <= VMAX * 1.05) s += '<text x="163" y="' + (cy - radius(v) - 2).toFixed(1) + '">$' + v / 1e6 + 'M</text>';
+    s += '</g><path class="sweep" d="M160 160 L160 20 A140 140 0 0 1 208 28.5 Z" fill="#a3245e"/><g>';
     fams.forEach((f, i) => {
       const a = start[i] + span[i] / 2, x = cx + (RAD + 5) * Math.cos(a), y = cy + (RAD + 5) * Math.sin(a);
       s += '<text x="' + x.toFixed(1) + '" y="' + (y + 3 + (Math.sin(a) > 0.8 ? 6 : 0)).toFixed(1) + '" text-anchor="' + (Math.cos(a) > 0.25 ? 'start' : Math.cos(a) < -0.25 ? 'end' : 'middle') + '" fill="#c3d0db" font-size="10">' + FAMILY[f] + '</text>';
@@ -139,6 +138,7 @@
       s += '<circle class="blip' + (shown.has(r) ? '' : ' dim') + '" data-slug="' + esc(r.p.slug) + '" tabindex="-1" cx="' + (cx + rad * Math.cos(a)).toFixed(1) + '" cy="' + (cy + rad * Math.sin(a)).toFixed(1) +
         '" r="' + size.toFixed(1) + '" fill="' + colour[scopeOf(r)] + '"><title>#' + r.rank + ' ' + esc(r.p.name) + ': ' + money(r.iv.value) + '</title></circle>';
     }
+    for (const v of [1e8, 3e7, 1e7]) if (v <= VMAX * 1.05) s += '<text class="ring" x="163" y="' + (cy - radius(v) - 2).toFixed(1) + '">$' + v / 1e6 + 'M</text>';
     return s + '</svg>';
   }
 
@@ -218,8 +218,8 @@
       '<label class="field">Farm verdict<select id="verdict">' + options(VERDICTS.map((v) => [v, R.rows.filter((r) => r.plan.verdict === v).length]), S.verdict, 'Any verdict') + '</select></label>' +
       '<div class="field">Scope<div class="seg">' + seg('scope', 'all', 'All') + seg('scope', 'watch', 'Watchlist') + seg('scope', 'offlist', 'Off list') + seg('scope', 'early', 'Under ' + FLOOR) + seg('scope', 'pinned', '★ ' + PINS.size) + '</div></div></div>';
     const sortName = { rank: 'rank', name: 'name', tvl: 'TVL', change: '7-day change', days: 'days listed with no token', value: 'implied value', odds: 'token odds', per1k: 'expected value per $1k held', verdict: 'farm verdict', chain: 'farm chain' }[S.sort] || 'rank';
-    h += '<div class="sheet"><div class="caption"><span>Showing <b class="num">' + rows.length + '</b> of ' + R.rows.length + ', by ' + sortName + (S.dir === 'desc' ? ', highest first' : '') + '; ' + VERDICTS.map((v) => '<b class="num">' + rows.filter((r) => r.plan.verdict === v).length + '</b> ' + v).join(', ') +
-      (filtered ? '. <button class="link" data-clear>Clear filters</button>' : '') + '</span><span>Plans assume <label><input id="share" type="number" min="1" max="50" value="' + esc(S.share) + '">% of launch value to users</label> and <label>$<input id="hour" type="number" min="1" max="500" value="' + esc(S.hour) + '"> for an hour of your time</label>' +
+    h += '<div class="sheet"><div class="caption"><span>Showing <b class="num">' + rows.length + '</b> of ' + R.rows.length + ', by ' + sortName + (S.dir === 'desc' ? ' ↓' : '') + '; ' + VERDICTS.map((v) => '<b class="num">' + rows.filter((r) => r.plan.verdict === v).length + '</b> ' + v).join(', ') +
+      (filtered ? '. <button class="link" data-clear>Clear filters</button>' : '') + '</span><span>Assume <label><input id="share" type="number" min="1" max="50" value="' + esc(S.share) + '">% of value to users</label>, <label>$<input id="hour" type="number" min="1" max="500" value="' + esc(S.hour) + '"> an hour</label>' +
       (S.share !== DEFAULTS.share || S.hour !== DEFAULTS.hour ? ' <span class="down">(changed from board.json)</span>' : '') + '</span><button class="btn" data-csv>Download CSV</button></div><table><thead><tr>' + th('rank', 'Rank') + th('name', 'Protocol') + th('tvl', 'TVL', 'r') + th('change', '7d', 'r') + th('days', 'Listed', 'r hide-s') +
       th('value', 'Implied value and range') + th('odds', 'Token odds', 'r hide-s') + th('per1k', 'Per $1k held', 'r') + th('verdict', 'Farm verdict') + '</tr></thead><tbody>';
     if (!rows.length) h += '<tr><td colspan="9" class="empty">No protocol matches these filters. <button class="link" data-clear>Clear filters</button> to see all ' + R.rows.length + '.</td></tr>';
@@ -288,7 +288,7 @@
       ['Implied value', (r) => '<b>' + money(r.iv.value) + '</b>'], ['Range', (r) => money(r.iv.low) + ' to ' + money(r.iv.high)], ['Token odds', (r) => pctOf(r.iv.odds)],
       ['Farm verdict', (r) => verdictChip(r.plan).split('<div')[0]], ['Farm on', (r) => esc(r.plan.chain)], ['Capital', (r) => M.usd(r.plan.capital)], ['Gas', (r) => M.usd(r.plan.gas) + ', ' + r.plan.txs + ' transactions'],
       ['Your time', (r) => r.plan.hours.toFixed(1) + ' hours over ' + r.plan.hold + ' days'], ['Expected per $1,000', (r) => M.usd(r.plan.exp1k)], ['Expected payoff', (r) => M.usd(r.plan.ev)], ['Break-even deposit', (r) => M.usd(r.plan.breakEven)]];
-    const best = list.reduce((b, r) => (r.plan.capital < b.plan.capital ? r : b));
+    const best = list.reduce((b, r) => (r.plan.capital < b.plan.capital || (r.plan.capital === b.plan.capital && r.plan.need < b.plan.need) ? r : b));
     return '<h1>Comparing ' + list.length + ' protocols</h1><p class="lede">Same model, same assumptions. At $' + R.hourly + ' an hour for your time, ' + esc(best.p.name) + ' needs the smallest deposit: ' + M.usd(best.plan.capital) + '.</p>' +
       '<div class="sheet"><table class="cmp"><thead><tr><th></th>' + list.map((r) => '<th>' + esc(r.p.name) + (r.watch ? '<span class="tag w">Watchlist</span>' : '') + '<div class="psub"><button class="link" data-cmp="' + esc(r.p.slug) + '">Remove</button></div></th>').join('') + '</tr></thead><tbody>' +
       rows.map(([label, f]) => '<tr><th scope="row">' + label + '</th>' + list.map((r) => '<td class="num">' + f(r) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
