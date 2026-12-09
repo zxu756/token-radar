@@ -1,14 +1,12 @@
 /* Token Radar model, run twice: main.ts requires it to write board.json, the page loads it to rebuild
  * the same board, so every number on screen has this code behind it. Implied launch value:
- *   carry      = (1 + change_7d)^2, within 0.6..1.8      half of this week's TVL growth kept for 4 more weeks
- *   retention  = 0.7 + 0.3 x min(1, ln(1 + days/30) / ln(1 + 730/30))   TVL that stayed longer with no token
- *   launch TVL = TVL x carry x retention
- *   implied    = e^a x launchTVL^b   a, b: Huber regression of ln(market cap) on ln(TVL) over the snapshot's
- *                                    own protocols whose token trades (exchanges left out)
- *   x category premium, only if it lowers the 5-fold held-out error (it is tested on every run)
- * Also tested on every run: the curve against one flat multiple held out, and a logistic token-odds
- * model with its held-out AUC (the odds weigh the farm plan, never the rank). No protocol name appears
- * anywhere in this file: the same functions score every row. */
+ *   launch TVL  = TVL x carry      carry = (1 + change_7d)^2 within 0.6..1.8: this week's growth for 4 more weeks
+ *   if launched = e^a x launchTVL^b   Huber fit of ln(market cap) on ln(TVL) over the snapshot's trading peers
+ *                 (x a category premium only if it lowers the held-out error; tested every run)
+ *   odds        = logistic fit of "records a token" on TVL, days running, chains and a missing listing date
+ *   implied     = if launched x odds, so TVL, 7-day growth and time with no token all enter through fits
+ * Every run tests the curve against one flat multiple (5-fold and walk-forward) and the odds (held-out AUC,
+ * Brier), and refits both on bootstrap draws for rank ranges. No protocol is named here. */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -131,8 +129,7 @@
     return x;
   }
   /** Odds features: size, age, reach (chains), a missing listing date, and this week's TVL growth. */
-  const oddsRow = (p, days) => [1, Math.log(p.tvl_usd), Math.log(1 + (days === null ? 365 : days) / 30), Math.log(Math.max(1, p.chains.length)),
-    days === null ? 1 : 0, Math.tanh(finite(p.change_7d, 0) / 20)];
+  const oddsRow = (p, days) => [1, Math.log(p.tvl_usd), Math.log(1 + (days === null ? 365 : days) / 30), Math.log(Math.max(1, p.chains.length)), days === null ? 1 : 0];
   const sigmoid = (z) => 1 / (1 + Math.exp(-z));
   const dot = (u, v) => u.reduce((s, x, i) => s + x * v[i], 0);
 
@@ -167,7 +164,22 @@
       X.forEach((row, i) => { if (i % 5 === k) { held.push(dot(row, b)); lab.push(y[i]); } });
     }
     const brier = held.reduce((s, z, i) => s + (sigmoid(z) - lab[i]) ** 2, 0) / held.length;   // 0.25 is a coin flip
-    return { beta, n: U.length, withToken: y.filter(Boolean).length, auc: auc(held, lab), brier, base: (lab.filter(Boolean).length / lab.length) * (1 - lab.filter(Boolean).length / lab.length) };
+    return { beta, X, y, n: U.length, withToken: y.filter(Boolean).length, auc: auc(held, lab), brier, base: (lab.filter(Boolean).length / lab.length) * (1 - lab.filter(Boolean).length / lab.length) };
+  }
+
+  /** Each row's 5th to 95th percentile rank over 100 bootstrap refits of both the curve and the odds. */
+  function rankRanges(rows, fit) {
+    let seed = 20261114;
+    const next = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed / 4294967296; };
+    const draw = (n) => Array.from({ length: n }, () => Math.floor(next() * n));
+    const ranks = rows.map(() => []), O = fit.odds;
+    for (let d = 0; d < 100; d++) {
+      const m = fitModel(draw(fit.n).map((i) => fit.peers[i]));
+      const pick = draw(O.X.length), beta = logistic(pick.map((i) => O.X[i]), pick.map((i) => O.y[i]));
+      rows.map((r, i) => ({ i, v: logIfLaunched(m, r.p, r.iv.launchTvl, fit.useCategory) + Math.log(sigmoid(dot(oddsRow(r.p, r.iv.days), beta))) }))
+        .sort((u, v) => v.v - u.v || u.i - v.i).forEach((x, k) => ranks[x.i].push(k + 1));
+    }
+    rows.forEach((r, i) => { const s = ranks[i].sort((u, v) => u - v); r.rankLow = s[5]; r.rankHigh = s[94]; });
   }
 
   /** Peers, the fitted curve, its held-out test and the odds model, all from the snapshot. */
@@ -183,26 +195,32 @@
     peers.forEach((p) => m.byCat[p.category].peers.push({ slug: p.slug, name: p.name, tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd, multiple: p.mcap_usd / p.tvl_usd }));
     for (const c of Object.values(m.byCat)) c.peers.sort((u, v) => v.tvl_usd - u.tvl_usd);
     const cv = crossValidate(peers);
-    return { a: m.a, b: m.b, byCat: m.byCat, n, r2, low: q(0.25), high: q(0.75), peers, cv, useCategory: cv.full < cv.size, odds: fitOdds(protocols, asOf) };
+    return { a: m.a, b: m.b, byCat: m.byCat, n, r2, low: q(0.25), high: q(0.75), peers, cv, wf: walkForward(peers), useCategory: cv.full < cv.size, odds: fitOdds(protocols, asOf) };
   }
 
+  /** Walk-forward: fit on the 60% of dated peers DefiLlama listed first, test on the newer 40%. */
+  function walkForward(peers) {
+    const dated = peers.filter((p) => p.listed_at).sort((u, v) => (u.listed_at < v.listed_at ? -1 : 1));
+    const cut = Math.floor(dated.length * 0.6), old = dated.slice(0, cut), m = fitModel(old);
+    const flat = median(old.map((p) => Math.log(p.mcap_usd / p.tvl_usd)));
+    const err = (f) => Math.exp(median(dated.slice(cut).map((p) => Math.abs(Math.log(p.mcap_usd) - f(Math.log(p.tvl_usd))))));
+    return { size: err((x) => m.a + m.b * x), flat: err((x) => x + flat), train: cut, test: dated.length - cut, split: dated[cut].listed_at };
+  }
+
+  /** Half of this week's TVL growth kept for four more weeks: the TVL a launch would meet. */
   const carry = (change7d) => Math.min(1.8, Math.max(0.6, (1 + finite(change7d, 0) / 100) ** 2));
-  function retention(days) {
-    const d = days === null ? 365 : days;
-    return 0.7 + 0.3 * Math.min(1, Math.log(1 + d / 30) / Math.log(1 + 730 / 30));
-  }
-  /** ln of the implied value under one fitted curve: the curve read at the launch TVL, plus any category premium. */
-  const logImplied = (m, p, launchTvl, use) => m.a + m.b * Math.log(launchTvl) + catPremium(m, p.category, use);
+  /** ln of the value if the token launched: the fitted curve read at the launch TVL, plus any category premium. */
+  const logIfLaunched = (m, p, launchTvl, use) => m.a + m.b * Math.log(launchTvl) + catPremium(m, p.category, use);
 
+  /** Implied value = value if it launches x the fitted odds that a protocol like it records a token. */
   function impliedValue(p, fit, asOf) {
-    const days = ageDays(asOf, p.listed_at);
-    const c = carry(p.change_7d), r = retention(days);
-    const launchTvl = p.tvl_usd * c * r;
+    const days = ageDays(asOf, p.listed_at), c = carry(p.change_7d), launchTvl = p.tvl_usd * c;
     const premium = Math.exp(catPremium(fit, p.category, fit.useCategory));
-    const value = Math.max(1, Math.round(Math.exp(logImplied(fit, p, launchTvl, fit.useCategory))));
+    const ifLaunched = Math.exp(logIfLaunched(fit, p, launchTvl, fit.useCategory));
     const odds = sigmoid(dot(oddsRow(p, days), fit.odds.beta));
+    const value = Math.max(1, Math.round(ifLaunched * odds));
     const cat = fit.byCat[p.category];
-    return { days, carry: c, retention: r, launchTvl, premium, value, odds, low: Math.round(value * Math.exp(fit.low)), high: Math.round(value * Math.exp(fit.high)), peers: cat ? cat.n : 0 };
+    return { days, carry: c, launchTvl, premium, ifLaunched, odds, value, low: Math.round(value * Math.exp(fit.low)), high: Math.round(value * Math.exp(fit.high)), peers: cat ? cat.n : 0 };
   }
 
   /** The cheapest of the first three chains listed (DefiLlama lists the largest deployments first). */
@@ -238,8 +256,8 @@
     const txs = 4 + weeks;
     const gas = Math.max(0.5, gasTx * txs);
     const hours = (5 + 10 + 15 + weeks * 10 + Math.ceil(hold / 14) * 5 + 2 + 15) / 60;
-    const per1k = (iv.value * USER_SHARE * 1000) / p.tvl_usd;   // if the token launches at the implied value
-    const exp1k = per1k * iv.odds;                                // weighted by the token odds
+    const per1k = (iv.ifLaunched * USER_SHARE * 1000) / p.tvl_usd;   // if the token launches
+    const exp1k = (iv.value * USER_SHARE * 1000) / p.tvl_usd;        // at the implied (odds-weighted) value
     const breakEven = (gas / exp1k) * 1000;
     const need = ((HOURLY * hours + gas) / exp1k) * 1000;         // capital that pays $25 an hour after gas
     const capital = Math.min(25000, Math.max(1000, round(need, 250)));
@@ -259,7 +277,7 @@
     const bridge = chain === 'Ethereum' ? 4 : 2;
     // A dated timeline: each step with its day, the cash it spends besides capital (usd) and your minutes (min).
     const steps = [
-      { day: 'Day 0, first', text: 'Check the economics: at ' + usd(iv.value) + ' implied value, a ' + USER_SHARE * 100 + '% user share and ' + Math.round(iv.odds * 100) + '% token odds, each $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches), so ' + usd(capital) + ' over ' + hours.toFixed(1) + ' hours of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(gas) + ' of gas. ' + verdict + ': ' + why, cost: 'break-even deposit ' + usd(breakEven), time: '2 minutes', usd: 0, min: 2 },
+      { day: 'Day 0, first', text: 'Check the economics: at ' + usd(iv.value) + ' implied value (' + usd(iv.ifLaunched) + ' if it launches, at ' + Math.round(iv.odds * 100) + '% odds) and a ' + USER_SHARE * 100 + '% user share, each $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches), so ' + usd(capital) + ' over ' + hours.toFixed(1) + ' hours of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(gas) + ' of gas. ' + verdict + ': ' + why, cost: 'break-even deposit ' + usd(breakEven), time: '2 minutes', usd: 0, min: 2 },
       { day: 'Day 0', text: 'Open a fresh wallet for ' + p.name + ' and fund it with only this plan: ' + usd(capital) + ' plus about ' + usd(gas) + ' of gas for ' + txs + ' transactions', cost: 'nothing to create', time: '5 minutes', usd: 0, min: 5 },
       { day: 'Day 0', text: route, cost: 'about $' + bridge + ' if bridged, nothing when an exchange withdraws there directly', time: '10 minutes', usd: bridge, min: 10 },
       { day: trend <= -5 ? 'Days 0 and 7' : 'Day 0', text: action + '; ' + entry, cost: usd(capital) + ' of capital and about ' + usd(gasTx * 2) + ' of gas for approve and deposit', time: '15 minutes', usd: gasTx * 2, min: 15 },
@@ -296,6 +314,7 @@
     }
     rows.sort((u, v) => v.iv.value - u.iv.value || (u.p.slug < v.p.slug ? -1 : 1));
     rows.forEach((r, i) => { r.rank = i + 1; });
+    rankRanges(rows, fit);
     return { as_of: snap.as_of, source: snap.source, floor: snap.floor_usd, total: snap.protocols.length, watchlist: snap.watchlist.length, fit, rows, trading, recorded, aside, userShare: o.userShare, hourly: o.hourly, defaults: { userShare: USER_SHARE, hourly: HOURLY } };
   }
 
