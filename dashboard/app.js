@@ -177,7 +177,7 @@
       '<dl class="keys"><dt>5-fold held-out error, curve (flat multiple)</dt><dd class="num ok">' + x1(F.cv.size) + ' (' + x1(F.cv.flat) + ')</dd>' +
       '<dt title="Fitted on peers listed before ' + F.wf.split + ', tested on those listed after">Walk-forward: ' + F.wf.train + ' fit, ' + F.wf.test + ' tested</dt><dd class="num ok">' + x1(F.wf.size) + ' (' + x1(F.wf.flat) + ')</dd>' +
       '<dt>Newer peers in the band (stated 50%)</dt><dd class="num ok">' + F.wf.inBand + '/' + F.wf.test + '</dd>' +
-      '<dt>With category premium</dt><dd class="num">' + x1(F.cv.full) + (F.useCategory ? ', kept' : ', left out') + '</dd><dt>Token odds, held-out AUC</dt><dd class="num ok">' + O.auc.toFixed(3) + '</dd>' +
+      '<dt>With category premium</dt><dd class="num">' + x1(F.cv.full) + (F.useCategory ? ', kept' : ', left out') + '</dd><dt>Token odds, 5-fold AUC after term choice</dt><dd class="num ok">' + O.auc.toFixed(3) + '</dd>' +
       '<dt>Token odds, held-out Brier (guess ' + O.base.toFixed(3) + ')</dt><dd class="num ok">' + O.brier.toFixed(3) + '</dd>' +
       '<dt>All ' + O.terms.length + ' terms: AUC ' + O.full.toFixed(3) + '</dt><dd class="num">baseline</dd>' + O.terms.map((t) => '<dt>Without ' + t.name + ': AUC ' + t.without.toFixed(3) + '</dt><dd class="' + (t.kept ? 'ok">kept' : 'down">dropped') + '</dd>').join('') + '</dl>' +
       fitSvg() + '<p>Grey: trading peers. Line: the fit, where a launch would land. Magenta: ranked protocols at their launch TVL and implied value, below the line by their token odds. Hollow: beyond the axes.</p></section>';

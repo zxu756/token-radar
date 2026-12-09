@@ -210,7 +210,7 @@
     const cut = Math.floor(dated.length * 0.6), old = dated.slice(0, cut), m = fitModel(old);
     const flat = median(old.map((p) => Math.log(p.mcap_usd / p.tvl_usd)));
     const err = (f) => Math.exp(median(dated.slice(cut).map((p) => Math.abs(Math.log(p.mcap_usd) - f(Math.log(p.tvl_usd))))));
-    // Band honesty: the live band's method, run on the older peers, checked on the newer ones.
+    // Band honesty: a size-curve band built on the older peers' held-out errors, checked on the newer ones.
     const held = [...crossValidate(old).resSize].sort((u, v) => u - v), q = (f) => held[Math.round(f * (held.length - 1))];
     const inBand = dated.slice(cut).filter((p) => Math.abs(Math.log(p.mcap_usd) - m.a - m.b * Math.log(p.tvl_usd) - (q(0.25) + q(0.75)) / 2) <= (q(0.75) - q(0.25)) / 2).length;
     return { size: err((x) => m.a + m.b * x), flat: err((x) => x + flat), train: cut, test: dated.length - cut, split: dated[cut].listed_at, inBand };
