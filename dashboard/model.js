@@ -1,6 +1,6 @@
 /* Token Radar model, run twice: main.ts requires it to write board.json, the page loads it to rebuild
  * the same board, so every number on screen has this code behind it. Implied launch value:
- *   launch TVL  = TVL x carry      carry = (1 + change_7d)^2 within 0.6..1.8: this week's growth for 4 more weeks
+ *   launch TVL  = TVL x carry      carry = (1 + change_7d)^2 within 0.6..1.8: half this week's growth for 4 more weeks
  *   if launched = e^a x launchTVL^b   Huber fit of ln(market cap) on ln(TVL) over the snapshot's trading peers
  *                 (x a category premium only if it lowers the held-out error; tested every run)
  *   odds        = logistic fit of "records a token"; each candidate term (TVL, days with no token, chains,
@@ -39,7 +39,6 @@
   ];
 
   const finite = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
-  const round = (v, step) => Math.round(v / step) * step;
   const usd = (v) => (v >= 1e6 ? '$' + (v / 1e6).toFixed(1) + 'M' : v > 0 && v < 10 ? '$' + v.toFixed(2) : '$' + Math.round(v).toLocaleString('en-US'));
   const median = (v) => { const s = [...v].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
@@ -129,7 +128,6 @@
     for (let r = n - 1; r >= 0; r--) { let s = M[r][n]; for (let k = r + 1; k < n; k++) s -= M[r][k] * x[k]; x[r] = s / M[r][r]; }
     return x;
   }
-  /** Odds features: size, age, reach (chains), a missing listing date, and this week's TVL growth. */
   /** Candidate odds terms; fitOdds keeps each only if dropping it lowers the held-out AUC. */
   const ODDS_TERMS = ['TVL', 'days with no token', 'chains', 'no listing date', '7-day growth', 'category'];
   const oddsRow = (p, days, keep, cats) => [1, Math.log(p.tvl_usd), Math.log(1 + (days === null ? 365 : days) / 30), Math.log(Math.max(1, p.chains.length)),
@@ -197,7 +195,7 @@
       rows.map((r, i) => ({ i, v: logIfLaunched(m, r.p, r.iv.launchTvl, fit.useCategory) + Math.log(sigmoid(dot(oddsRow(r.p, r.iv.days, O.keep, O.cats), beta))) }))
         .sort((u, v) => v.v - u.v || u.i - v.i).forEach((x, k) => ranks[x.i].push(k + 1));
     }
-    rows.forEach((r, i) => { const s = ranks[i].sort((u, v) => u - v); r.rankLow = s[5]; r.rankHigh = s[94]; });
+    rows.forEach((r, i) => { const s = ranks[i].sort((u, v) => u - v); r.rankLow = s[4]; r.rankHigh = s[94]; });   // nearest-rank 5th and 95th of 100
   }
 
   /** Peers, the fitted curve, its held-out test and the odds model, all from the snapshot. */
@@ -273,17 +271,18 @@
     const hold = iv.days === null ? 45 : iv.days < 180 ? 60 : iv.days < 365 ? 45 : 30;
     const weeks = Math.floor(hold / 7);   // weekly actions all fall before the exit day
     const txs = 4 + weeks;
-    const gas = Math.max(0.5, gasTx * txs);
+    const gas = gasTx * txs, bridge = chain === 'Ethereum' ? 4 : 2, cost = gas + bridge;   // cash the plan spends besides capital
     const hours = (5 + 10 + 15 + weeks * 10 + Math.ceil(hold / 14) * 5 + 2 + 15) / 60;
     const per1k = (iv.ifLaunched * USER_SHARE * 1000) / p.tvl_usd;   // if the token launches
     const exp1k = (iv.value * USER_SHARE * 1000) / p.tvl_usd;        // at the implied (odds-weighted) value
-    const breakEven = (gas / exp1k) * 1000;
-    const need = ((HOURLY * hours + gas) / exp1k) * 1000;         // capital that pays $25 an hour after gas
-    const capital = Math.min(25000, Math.max(1000, round(need, 250)));
+    const breakEven = (cost / exp1k) * 1000;
+    const need = ((HOURLY * hours + cost) / exp1k) * 1000;        // capital that pays HOURLY an hour after gas and bridging
+    const capital = Math.min(25000, Math.max(1000, Math.ceil(need / 250) * 250));   // rounded up, so it covers need
     const ev = (exp1k * capital) / 1000;
-    const perHour = (ev - gas) / hours;
+    const perHour = (ev - cost) / hours;
     const verdict = need <= 5000 ? 'Farm' : need <= 25000 ? 'Size up' : 'Watch';
-    const why = 'pays $' + HOURLY + ' an hour from ' + usd(need) + (verdict === 'Farm' ? '' : verdict === 'Size up' ? ', so use a larger wallet' : ', so enter only with funds already on ' + chain);
+    const why = verdict === 'Watch' ? 'it would take ' + usd(need) + ' to pay $' + HOURLY + ' an hour, so enter only with funds already on ' + chain
+      : 'the ' + usd(capital) + ' deposit pays $' + HOURLY + ' an hour' + (verdict === 'Size up' ? ', so use a larger wallet' : '');
     const boostApr = (exp1k / 10) * (365 / hold);
     const [action, weekly, asset, risk] = ACTIONS[fam](p.name, usd(capital), chain);
     const route = chain === p.chains[0] || p.chains.length < 2
@@ -293,12 +292,11 @@
     const entry = trend <= -5 ? 'TVL fell ' + Math.abs(trend).toFixed(1) + '% this week, so enter in two halves a week apart'
       : trend >= 5 ? 'TVL grew ' + trend.toFixed(1) + '% this week, so enter now while the pool is still small'
       : 'TVL held steady this week, so one entry is enough';
-    const bridge = chain === 'Ethereum' ? 4 : 2;
     // Calendar dates counted from the snapshot day, which is day 0 of every plan.
     const on = (n) => { const d = new Date(Date.parse(o.asOf + 'T00:00:00Z') + n * DAY); return 'JanFebMarAprMayJunJulAugSepOctNovDec'.substr(d.getUTCMonth() * 3, 3) + ' ' + d.getUTCDate(); };
     // A dated timeline: each step with its day, the cash it spends besides capital (usd) and your minutes (min).
     const steps = [
-      { day: on(0) + ', first', text: 'Check the economics: at ' + usd(iv.value) + ' implied value (' + usd(iv.ifLaunched) + ' if it launches, at ' + Math.round(iv.odds * 100) + '% odds) and a ' + USER_SHARE * 100 + '% user share, each $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches), so ' + usd(capital) + ' over ' + hours.toFixed(1) + ' hours of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(gas) + ' of gas. ' + verdict + ': ' + why, cost: 'break-even deposit ' + usd(breakEven), time: '2 minutes', usd: 0, min: 2 },
+      { day: on(0) + ', first', text: 'Check the economics: at ' + usd(iv.value) + ' implied value (' + usd(iv.ifLaunched) + ' if it launches, at ' + Math.round(iv.odds * 100) + '% odds) and a ' + USER_SHARE * 100 + '% user share, each $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches), so ' + usd(capital) + ' over ' + hours.toFixed(1) + ' hours of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(cost) + ' of gas and bridging. ' + verdict + ': ' + why, cost: 'break-even deposit ' + usd(breakEven), time: '2 minutes', usd: 0, min: 2 },
       { day: on(0), text: 'Open a fresh wallet for ' + p.name + ' and fund it with only this plan: ' + usd(capital) + ' plus about ' + usd(gas) + ' of gas for ' + txs + ' transactions', cost: 'nothing to create', time: '5 minutes', usd: 0, min: 5 },
       { day: on(0), text: route, cost: 'about $' + bridge + ' if bridged, nothing when an exchange withdraws there directly', time: '10 minutes', usd: bridge, min: 10 },
       { day: trend <= -5 ? on(0) + ' and ' + on(7) : on(0), text: action + '; ' + entry, cost: usd(capital) + ' of capital and about ' + usd(gasTx * 2) + ' of gas for approve and deposit', time: '15 minutes', usd: gasTx * 2, min: 15 },
@@ -308,7 +306,7 @@
       { day: on(hold), text: 'Exit by withdrawing to the same wallet and back to ' + asset + '; keep a log of every transaction with dates for taxes and for a later claim', cost: 'about ' + usd(gasTx * 2) + ' of gas', time: '15 minutes', usd: gasTx * 2, min: 15 },
     ];
     // What the plan nets after gas if the token launches at the low end, the model value or the high end.
-    const scenarios = [iv.low, iv.value, iv.high].map((v) => (ev * v) / iv.value - gas);
+    const scenarios = [iv.low, iv.value, iv.high].map((v) => (ev * v) / iv.value - cost);
     return { family: fam, chain, gasTx, hold, weeks, txs, gas, hours, per1k, exp1k, boostApr, breakEven, need, capital, ev, perHour, verdict, why, steps, scenarios };
   }
 
