@@ -44,6 +44,7 @@ button,input,select{font:inherit;color:inherit}
 /* Board head, filters and the assumptions bar */
 h1{margin:0 0 6px;font:600 28px/1.12 var(--display);max-width:52ch}
 .lede{margin:0 0 10px;color:var(--muted);max-width:92ch}
+p,dt,td,.quiet{text-wrap:pretty}
 .strip{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px;padding:0;list-style:none;font-size:12px}
 .strip li{background:var(--sheet);border:1px solid var(--rule);border-left:3px solid;border-radius:6px;padding:4px 9px;color:var(--muted)}
 .strip b{color:var(--ink)}.strip .ok{border-left-color:var(--blue)}.strip .down{border-left-color:var(--down)}
