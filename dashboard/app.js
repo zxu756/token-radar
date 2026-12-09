@@ -213,7 +213,7 @@
     let h = '<h1>' + R.rows.length + ' protocols with no token on record, ranked by implied value</h1>' +
       '<p class="lede">All ' + R.watchlist + ' watchlist protocols plus ' + (R.rows.length - watch) + ' more: ' + off + ' over the ' + FLOOR + ' floor that the house list leaves out and ' + (R.rows.length - watch - off) +
       ' early ones under it. Implied value is a model estimate, not a price. Keys: / search, j k move, Enter open, c compare.' + (S.chain ? ' A protocol matches ' + esc(S.chain) + ' if it lists that chain; its plan farms on the cheapest of its first three.' : '') + '</p>' + evidence(watch) +
-      '<div class="filters"><label class="field">Search<input id="q" type="search" value="' + esc(S.q) + '" placeholder="Name or chain"></label>' +
+      '<div class="filters"><label class="field">Search<input id="q" type="search" value="' + esc(S.q) + '" placeholder="Search protocols"></label>' +
       '<label class="field">Category<select id="cat">' + options(tally(R.rows.map((r) => r.p.category || 'Uncategorised')), S.cat, 'All categories') + '</select></label>' +
       '<label class="field">Chain<select id="chain">' + options(tally(R.rows.flatMap((r) => r.p.chains)).filter((c) => c[1] > 1), S.chain, 'All chains') + '</select></label>' +
       '<label class="field">7-day TVL<select id="trend">' + [['all', 'Any'], ['up', 'Growing'], ['down', 'Shrinking']].map(([v, t]) => '<option value="' + v + '"' + (S.trend === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
@@ -243,16 +243,17 @@
       (rows.length ? rows.map((r) => '<tr>' + cols.map((c) => '<td class="' + (c[2] || '') + '">' + c[1](r) + '</td>').join('') + '</tr>').join('') : '<tr><td class="empty" colspan="' + cols.length + '">Nothing matches the search.</td></tr>') + '</tbody></table></div>';
   }
   const hit = (p) => !S.q || (p.name + ' ' + p.category).toLowerCase().includes(S.q.toLowerCase());
+  const searched = () => (S.q ? '<p class="quiet">Filtered by “' + esc(S.q) + '”. <button class="link" data-clear>Clear filters</button></p>' : '');
   function renderLive() {
     const peers = R.trading.filter(hit).sort((a, b) => b.mcap_usd - a.mcap_usd);
     const resid = (p) => p.mcap_usd / Math.exp(R.fit.a + R.fit.b * Math.log(p.tvl_usd));
-    return '<h1>' + R.trading.length + ' protocols whose token already trades</h1><p class="lede">Kept off the board. The ' + R.fit.n + ' that are not exchanges are the peers the value curve is fitted on.</p>' +
+    return '<h1>' + R.trading.length + ' protocols whose token already trades</h1>' + searched() + '<p class="lede">Kept off the board. The ' + R.fit.n + ' with TVL that are not exchanges are the peers the value curve is fitted on.</p>' +
       simpleTable([['Protocol', (p) => '<b>' + esc(p.name) + '</b>'], ['Category', (p) => esc(p.category || '')], ['TVL', (p) => money(p.tvl_usd), 'r num'], ['Market cap', (p) => money(p.mcap_usd), 'r num'], ['Mcap / TVL', (p) => (p.mcap_usd / p.tvl_usd).toFixed(2) + '×', 'r num'], ['Cap against the fit', (p) => (p.category === 'CEX' ? 'exchange, not fitted' : x1(resid(p))), 'r num']], peers) +
       '<p class="quiet">Another ' + R.recorded.length + ' record a CoinGecko id or symbol but no market cap: they are not ranked and stay out of the size curve, but count as having a token in the odds fit.</p>';
   }
   function renderAside() {
     const list = R.aside.filter((x) => hit(x.p)).sort((a, b) => b.p.tvl_usd - a.p.tvl_usd);
-    return '<h1>' + R.aside.length + ' tokenless protocols set aside</h1><p class="lede">No token on record, but the watchlist rule excludes their kind at any size (exchanges, staked or bridged products, versioned deployments).</p>' +
+    return '<h1>' + R.aside.length + ' tokenless protocols set aside</h1>' + searched() + '<p class="lede">No token on record, but the watchlist rule excludes their kind at any size (exchanges, staked or bridged products, versioned deployments).</p>' +
       simpleTable([['Protocol', (x) => '<b>' + esc(x.p.name) + '</b>'], ['Category', (x) => esc(x.p.category || '')], ['TVL', (x) => money(x.p.tvl_usd), 'r num'], ['Reason', (x) => esc(x.reason)]], list);
   }
 

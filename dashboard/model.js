@@ -144,7 +144,7 @@
     scores.forEach((s, i) => { if (!labels[i]) return; scores.forEach((t, j) => { if (labels[j]) return; pairs++; hit += s > t ? 1 : s === t ? 0.5 : 0; }); });
     return pairs ? hit / pairs : 0.5;
   }
-  /** Fitted on every protocol the watchlist rule admits. */
+  /** Fitted on every protocol the set-aside rule admits; watchlist members it would set aside are ranked, not fitted. */
   function fitOdds(protocols, asOf) {
     const U = protocols.filter((p) => p.tvl_usd > 0 && setAsideReason(p) === null);
     const y = U.map((p) => (tokenStatus(p) === 'none' ? 0 : 1)), days = U.map((p) => ageDays(asOf, p.listed_at));
