@@ -284,7 +284,7 @@
       '<p>' + verdictChip(pl).split('<div')[0] + ' ' + esc(pl.why[0].toUpperCase() + pl.why.slice(1)) + '. If it launches at ' + [iv.low, iv.value, iv.high].map((v) => money(iv.ifLaunched * v / iv.value)).join(' / ') + ' (the if-launched value and its middle-half band), the plan nets <b class="num">' + pl.scenarios.map((v) => (v < 0 ? '−' : '') + M.usd(Math.abs(v))).join(' / ') + '</b> after gas and bridging.</p>' +
       '<h3>Timeline: ' + pl.hold + ' days from the snapshot day</h3><table class="mini plan"><thead><tr><th>When</th><th>Step</th><th class="r">Cash</th><th class="r">Time</th></tr></thead><tbody>' +
       pl.steps.map((s, i) => '<tr><td class="num">' + esc(s.day) + '</td><td><b>' + (i + 1) + '.</b> ' + esc(s.text) + '.<div class="psub">' + esc(s.cost) + '; ' + esc(s.time) + '</div></td><td class="r num">' + (s.usd ? M.usd(s.usd) : '–') + '</td><td class="r num">' + (s.min ? s.min + ' min' : '–') + '</td></tr>').join('') +
-      '<tr><td></td><td><b>Total</b>, with ' + M.usd(pl.capital) + ' deployed for ' + pl.hold + ' days</td><td class="r num"><b>' + M.usd(pl.steps.reduce((t, s) => t + s.usd, 0)) + '</b></td><td class="r num"><b>' + pl.hours.toFixed(1) + ' h</b></td></tr></tbody></table>';
+      '<tr><td></td><td><b>Total</b>, with ' + M.usd(pl.capital) + ' deployed for ' + pl.hold + ' days</td><td class="r num"><b>' + M.usd(pl.steps.reduce((t, s) => t + s.usd, 0)) + '</b></td><td class="r num"><b>' + Math.round(pl.hours * 60) + ' min</b></td></tr></tbody></table>';
   }
 
   /** Up to four protocols side by side. */
@@ -295,7 +295,7 @@
       ['Listed, no token', (r) => age(r.iv.days)], ['Carry', (r) => '×' + r.iv.carry.toFixed(3)], ['Launch TVL', (r) => money(r.iv.launchTvl)], ['If it launches', (r) => money(r.iv.ifLaunched)],
       ['Implied value', (r) => '<b>' + money(r.iv.value) + '</b>'], ['Middle-half band', (r) => money(r.iv.low) + ' to ' + money(r.iv.high)], ['Token odds', (r) => pctOf(r.iv.odds)],
       ['Farm verdict', (r) => verdictChip(r.plan).split('<div')[0]], ['Farm on', (r) => esc(r.plan.chain)], ['Capital', (r) => M.usd(r.plan.capital)], ['Gas', (r) => M.usd(r.plan.gas) + ', ' + r.plan.txs + ' transactions'],
-      ['Your time', (r) => r.plan.hours.toFixed(1) + ' hours over ' + r.plan.hold + ' days'], ['Expected per $1,000', (r) => M.usd(r.plan.exp1k)], ['Deposit for $' + R.hourly + ' an hour', (r) => M.usd(r.plan.need)], ['Break-even deposit', (r) => M.usd(r.plan.breakEven)]];
+      ['Your time', (r) => Math.round(r.plan.hours * 60) + ' minutes over ' + r.plan.hold + ' days'], ['Expected per $1,000', (r) => M.usd(r.plan.exp1k)], ['Deposit for $' + R.hourly + ' an hour', (r) => M.usd(r.plan.need)], ['Break-even deposit', (r) => M.usd(r.plan.breakEven)]];
     const best = list.reduce((b, r) => (r.plan.capital < b.plan.capital || (r.plan.capital === b.plan.capital && r.plan.need < b.plan.need) ? r : b));
     return '<h1>Comparing ' + list.length + ' protocols</h1><p class="lede">' + esc(best.p.name) + ' needs the smallest deposit for $' + R.hourly + ' an hour: ' + M.usd(best.plan.need) + ', planned as ' + M.usd(best.plan.capital) + '.</p>' +
       '<div class="sheet"><table class="cmp"><thead><tr><th></th>' + list.map((r) => '<th>' + esc(r.p.name) + (r.watch ? '<span class="tag w">Watchlist</span>' : r.above ? '<span class="tag o">Off list</span>' : '') + '<div class="psub"><button class="link" data-cmp="' + esc(r.p.slug) + '">Remove</button></div></th>').join('') + '</tr></thead><tbody>' +
