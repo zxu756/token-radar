@@ -15,7 +15,7 @@ shoot() {
     --user-data-dir="$profile" --window-size="1440,${3:-1080}" --virtual-time-budget=6000 \
     --screenshot="screenshots/$1" "$page$2" >/dev/null 2>&1
 }
-shoot 1-board.png ''
+shoot 1-board.png '' 1440
 shoot 2-detail.png '#p=onre' 1440
 shoot 3-filtered.png '#chain=Solana&sort=per1k&dir=desc'
 shoot 4-compare.png '#tab=compare&cmp=onre,veda,polymarket-international,usdd'

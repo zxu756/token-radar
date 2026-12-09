@@ -32,7 +32,8 @@
     ['lending', /lend|cdp/],
     ['dex', /dex|otc/],
     ['trade', /deriv|perp|prediction/],
-    ['rwa', /rwa|stable|cedefi|payment|card/],
+    ['rwa', /rwa|stable|cedefi/],
+    ['pay', /payment|card/],
     ['btc', /btc/],
     ['stake', /stak/],
     ['chain', /^chain$/],
@@ -255,6 +256,7 @@
     rwa: (n, s, c) => ['Mint or buy ' + s + ' of ' + n + "'s yield asset on " + c + ' and hold it in this wallet; moving it through an exchange can break eligibility', 'claim or compound the yield once', 'USDC', 'Check the redemption window and any identity check before minting: some yield assets redeem only weekly'],
     btc: (n, s, c) => ['Deposit ' + s + ' of BTC (or its wrapped form on ' + c + ') into ' + n + ' and keep the receipt token in this wallet', 'check the receipt token is still accruing', 'BTC', 'Wrapped BTC adds a custodian or bridge on top of the protocol, so farm only BTC you would hold anyway'],
     stake: (n, s, c) => ['Stake ' + s + ' of the staking asset through ' + n + ' on ' + c + ' and keep the receipt token in this wallet', 'check the stake is still active', 'the staking asset', 'Unstaking can take days or weeks, so stake only what you will not need back early'],
+    pay: (n, s, c) => ['Fund a ' + n + ' account or wallet on ' + c + ' with ' + s + ' of USDC and send two small payments through it', 'send one small payment', 'USDC', 'Payment rails hold balances with a custodian or in channels, so keep in it only what you would spend'],
     chain: (n, s, c) => ['Bridge ' + s + ' to ' + n + ' through its canonical bridge and use two of its native apps (one swap, one deposit)', 'make one transaction on a native app', 'USDC', 'Withdrawing over a canonical bridge can take hours or days, so start the exit early'],
     other: (n, s, c) => ['Deposit ' + s + ' of USDC into ' + n + ' on ' + c + ' and keep the position open', 'make one deposit or claim', 'USDC', 'Read its docs for lockups or withdrawal fees before depositing'],
   };
@@ -272,7 +274,7 @@
     const weeks = Math.floor(hold / 7);   // weekly actions all fall before the exit day
     const txs = 4 + weeks;
     const gas = gasTx * txs, bridge = chain === 'Ethereum' ? 4 : 2, cost = gas + bridge;   // cash the plan spends besides capital
-    const hours = (5 + 10 + 15 + weeks * 10 + Math.ceil(hold / 14) * 5 + 2 + 15) / 60;
+    const hours = (2 + 5 + 10 + 2 + 15 + weeks * 10 + Math.ceil(hold / 14) * 5 + 15) / 60;   // the timeline's minutes, step by step
     const per1k = (iv.ifLaunched * USER_SHARE * 1000) / p.tvl_usd;   // if the token launches
     const exp1k = (iv.value * USER_SHARE * 1000) / p.tvl_usd;        // at the implied (odds-weighted) value
     const breakEven = (cost / exp1k) * 1000;
@@ -284,7 +286,8 @@
     const why = verdict === 'Watch' ? 'it would take ' + usd(need) + ' to pay $' + HOURLY + ' an hour, so enter only with funds already on ' + chain
       : 'the ' + usd(capital) + ' deposit pays $' + HOURLY + ' an hour' + (verdict === 'Size up' ? ', so use a larger wallet' : '');
     const boostApr = (exp1k / 10) * (365 / hold);
-    const [action, weekly, asset, risk] = ACTIONS[fam](p.name, usd(capital), chain);
+    // On Bitcoin the asset is BTC, whatever the family's usual stablecoin.
+    const [action, weekly, asset, risk] = ACTIONS[fam](p.name, usd(capital), chain).map((t) => (chain === 'Bitcoin' ? t.replace(/USDC/g, 'BTC') : t));
     const route = chain === p.chains[0] || p.chains.length < 2
       ? 'Get ' + usd(capital) + ' of ' + asset + ' onto ' + chain + ', straight from an exchange that withdraws there or over a bridge'
       : 'Farm on ' + chain + ', not ' + p.chains[0] + ': ' + p.name + ' runs on both and a transaction costs about $' + gasTx + ' here against $' + firstGas + ' there. Move ' + usd(capital) + ' of ' + asset + ' to ' + chain;
@@ -299,9 +302,9 @@
       { day: on(0) + ', first', text: 'Check the economics: at ' + usd(iv.value) + ' implied value (' + usd(iv.ifLaunched) + ' if it launches, at ' + Math.round(iv.odds * 100) + '% odds) and a ' + USER_SHARE * 100 + '% user share, each $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches), so ' + usd(capital) + ' over ' + hours.toFixed(1) + ' hours of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(cost) + ' of gas and bridging. ' + verdict + ': ' + why, cost: 'break-even deposit ' + usd(breakEven), time: '2 minutes', usd: 0, min: 2 },
       { day: on(0), text: 'Open a fresh wallet for ' + p.name + ' and fund it with only this plan: ' + usd(capital) + ' plus about ' + usd(gas) + ' of gas for ' + txs + ' transactions', cost: 'nothing to create', time: '5 minutes', usd: 0, min: 5 },
       { day: on(0), text: route, cost: 'about $' + bridge + ' if bridged, nothing when an exchange withdraws there directly', time: '10 minutes', usd: bridge, min: 10 },
+      { day: on(0) + ', before depositing', text: risk + '. Then, each week, exit early if ' + p.name + "'s TVL falls below " + usd(p.tvl_usd * 0.75) + ' (a quarter under today) or it pauses withdrawals', cost: 'nothing; an early exit costs the last step\'s gas', time: '2 minutes now, then part of the weekly 10 minutes', usd: 0, min: 2 },
       { day: trend <= -5 ? on(0) + ' and ' + on(7) : on(0), text: action + '; ' + entry, cost: usd(capital) + ' of capital and about ' + usd(gasTx * 2) + ' of gas for approve and deposit', time: '15 minutes', usd: gasTx * 2, min: 15 },
       { day: on(7) + ' to ' + on(weeks * 7), text: 'Once a week for ' + weeks + ' weeks, ' + weekly + ' so the wallet shows activity in every weekly snapshot', cost: 'about ' + usd(gasTx * weeks) + ' of gas in all', time: '10 minutes a week', usd: gasTx * weeks, min: weeks * 10 },
-      { day: 'Every week', text: risk + '. Exit early if ' + p.name + "'s TVL falls below " + usd(p.tvl_usd * 0.75) + ' (a quarter under today) or it pauses withdrawals', cost: 'nothing; an early exit costs the last step\'s gas', time: 'part of the weekly 10 minutes', usd: 0, min: 0 },
       { day: on(0) + ' to ' + on(hold), text: 'Keep the position for ' + hold + ' days' + (iv.days === null ? ' (listing date unknown)' : ', since DefiLlama has listed ' + p.name + ' for ' + iv.days + ' days with no token on record') + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.ceil(hold / 14) * 5 },
       { day: on(hold), text: 'Exit by withdrawing to the same wallet and back to ' + asset + '; keep a log of every transaction with dates for taxes and for a later claim', cost: 'about ' + usd(gasTx * 2) + ' of gas', time: '15 minutes', usd: gasTx * 2, min: 15 },
     ];
@@ -310,7 +313,7 @@
     return { family: fam, chain, gasTx, hold, weeks, txs, gas, hours, per1k, exp1k, boostApr, breakEven, need, capital, ev, perHour, verdict, why, steps, scenarios };
   }
 
-  /** A step as one board.json string: action, then cost and time; always 20..600 characters. */
+  /** A step as one board.json string: action, then cost and time, cut at 600 characters (every step runs far past the 20 minimum). */
   function stepText(s) {
     const t = s.text + '. Cost: ' + s.cost + '. Time: ' + s.time + '.';
     return t.length > 600 ? t.slice(0, 597) + '...' : t;

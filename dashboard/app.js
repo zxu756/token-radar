@@ -7,7 +7,7 @@
   const SUM = M.checksum(R);
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-  const FAMILY = { vault: 'Vaults', lending: 'Lending', dex: 'DEX', trade: 'Perps, markets', rwa: 'RWA, stables', btc: 'BTC', stake: 'Staking', chain: 'Chains', other: 'Other' };
+  const FAMILY = { vault: 'Vaults', lending: 'Lending', dex: 'DEX', trade: 'Perps, markets', rwa: 'RWA, stables', pay: 'Payments', btc: 'BTC', stake: 'Staking', chain: 'Chains', other: 'Other' };
   let BY_SLUG = new Map(R.rows.map((r) => [r.p.slug, r]));
   const FLOOR = '$' + Math.round(R.floor / 1e6) + 'M';   // the watchlist floor, read from the snapshot
   const VMAX = R.rows[0].iv.value, VMIN = R.rows[R.rows.length - 1].iv.value;
@@ -22,7 +22,7 @@
   }
   const pct = (v) => (v === null ? '<span class="quiet">n/a</span>' : '<span class="num ' + (v >= 0 ? 'up' : 'down') + '">' + (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(1) + '%</span>');
   const age = (d) => (d === null ? 'unknown' : d >= 365 ? (d / 365).toFixed(1) + ' yr' : d + ' d');
-  const where = (p) => (p.category || 'Uncategorised') + ' on ' + p.chains.slice(0, 2).join(', ') + (p.chains.length > 2 ? ' +' + (p.chains.length - 2) : '');
+  const where = (p) => (p.category || 'Uncategorised') + ' on ' + (S.chain && p.chains.includes(S.chain) ? S.chain : p.chains[0]) + (p.chains.length > 1 ? ' +' + (p.chains.length - 1) : '');   // the filtered chain first
   const logPos = (v) => Math.max(0.03, (Math.log(v) - Math.log(VMIN)) / (Math.log(VMAX) - Math.log(VMIN)));
   const scopeOf = (r) => (r.watch ? 'watch' : r.above ? 'offlist' : 'early');
 
@@ -119,7 +119,7 @@
     const radius = (v) => 10 + (1 - logPos(v)) * (RAD - 14);
     let s = '<svg class="scope" viewBox="-30 -8 380 330" role="img" aria-label="Radar scope of ' + R.rows.length + ' protocols">';
     s += '<g fill="none" stroke="#2c3d4f">';
-    for (const v of [1e8, 3e7, 1e7, 3e6]) if (v <= VMAX * 1.05 && v >= VMIN) s += '<circle cx="160" cy="160" r="' + radius(v).toFixed(1) + '"/>';
+    for (const v of [1e8, 1e7]) if (v <= VMAX * 1.05 && v >= VMIN) s += '<circle cx="160" cy="160" r="' + radius(v).toFixed(1) + '"/>';
     s += '<circle cx="160" cy="160" r="' + RAD + '" stroke="#3d5166"/>';
     start.forEach((a) => { s += '<line x1="160" y1="160" x2="' + (cx + RAD * Math.cos(a)).toFixed(1) + '" y2="' + (cy + RAD * Math.sin(a)).toFixed(1) + '"/>'; });
     s += '</g><path class="sweep" d="M160 160 L160 20 A140 140 0 0 1 208 28.5 Z" fill="#a3245e"/><g>';
@@ -138,7 +138,7 @@
       s += '<circle class="blip' + (shown.has(r) ? '' : ' dim') + '" data-slug="' + esc(r.p.slug) + '" tabindex="-1" cx="' + (cx + rad * Math.cos(a)).toFixed(1) + '" cy="' + (cy + rad * Math.sin(a)).toFixed(1) +
         '" r="' + size.toFixed(1) + '" fill="' + colour[scopeOf(r)] + '"><title>#' + r.rank + ' ' + esc(r.p.name) + ': ' + money(r.iv.value) + '</title></circle>';
     }
-    for (const v of [1e8, 3e7, 1e7]) if (v <= VMAX * 1.05) s += '<text class="ring" x="163" y="' + (cy - radius(v) - 2).toFixed(1) + '">$' + v / 1e6 + 'M</text>';
+    for (const v of [1e8, 1e7]) if (v <= VMAX * 1.05) s += '<text class="ring" text-anchor="middle" x="' + (cx - radius(v)).toFixed(1) + '" y="' + (cy - 3) + '">$' + v / 1e6 + 'M</text>';
     return s + '</svg>';
   }
 
@@ -194,7 +194,7 @@
     for (const v of list) m.set(v, (m.get(v) || 0) + 1);
     return [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
   }
-  const verdictChip = (pl) => '<span class="verdict v' + VERDICTS.indexOf(pl.verdict) + '">' + pl.verdict + '</span><div class="psub">' + esc(pl.chain) + ', ' + money(pl.capital) + '</div>';
+  const verdictChip = (pl) => '<span class="verdict v' + VERDICTS.indexOf(pl.verdict) + '">' + pl.verdict + '</span><div class="psub">' + esc(pl.chain) + ', ' + (pl.verdict === 'Watch' ? 'needs ' + money(pl.need) : money(pl.capital)) + '</div>';
   /** The evidence strip: each claim the board makes, checked in this page on every load. */
   function evidence(watch) {
     const lens = R.rows.flatMap((r) => r.plan.steps.map((s) => M.stepText(s).length));
@@ -227,7 +227,7 @@
       const tag = r.watch ? '<span class="tag w">Watchlist</span>' : r.above ? '<span class="tag a">Off list</span>' : '';
       const lo = logPos(Math.max(VMIN, r.iv.low)) * 100, hi = Math.min(100, logPos(r.iv.high) * 100);
       h += '<tr data-slug="' + esc(r.p.slug) + '" tabindex="0"' + (S.p === r.p.slug ? ' aria-current="true"' : '') + '><td class="rank num">' + r.rank + '<div class="psub">' + r.rankLow + '–' + r.rankHigh + '</div></td>' +
-        '<td><div class="pname">' + (PINS.has(r.p.slug) ? '<span class="pin">★</span> ' : '') + esc(r.p.name) + tag + '</div><div class="psub">' + esc(where(r.p)) + '</div></td>' +
+        '<td><div class="pname">' + (PINS.has(r.p.slug) ? '<span class="pin">★</span> ' : '') + esc(r.p.name) + tag + '</div><div class="psub where">' + esc(where(r.p)) + '</div></td>' +
         '<td class="r num">' + money(r.p.tvl_usd) + '</td><td class="r">' + pct(r.p.change_7d) + '</td><td class="r num hide-s">' + age(r.iv.days) + '</td>' +
         '<td><div class="value"><div class="track" title="Range ' + money(r.iv.low) + ' to ' + money(r.iv.high) + '"><span class="range" style="left:' + lo.toFixed(1) + '%;width:' + Math.max(1, hi - lo).toFixed(1) + '%"></span><span class="fill" style="width:' + (logPos(r.iv.value) * 100).toFixed(1) + '%"></span></div><b class="num">' + money(r.iv.value) + '</b></div></td>' +
         '<td class="r num hide-s">' + pctOf(r.iv.odds) + '</td><td class="r num">$' + r.plan.exp1k.toFixed(2) + '</td><td>' + verdictChip(r.plan) + '</td></tr>';
@@ -263,7 +263,7 @@
     const inCmp = compared().includes(p.slug);
     return '<div class="close"><button class="btn" data-pin="' + esc(p.slug) + '">' + (PINS.has(p.slug) ? 'Unpin' : 'Pin') + '</button> <button class="btn" data-cmp="' + esc(p.slug) + '">' + (inCmp ? 'Remove from compare' : 'Add to compare') + '</button> <button class="btn" data-close>Close</button></div><div class="quiet num">Rank ' + r.rank + ' of ' + R.rows.length + (r.watch ? ' <span class="tag w">Watchlist</span>' : r.above ? ' <span class="tag a">Over ' + FLOOR + ', off list</span>' : ' <span class="tag a">Under ' + FLOOR + '</span>') + '</div>' +
       '<h2 id="d-title">' + esc(p.name) + '</h2><div class="chain-list">' + esc(p.category || 'Uncategorised') + ' on ' + esc(p.chains.join(', ')) + '</div>' +
-      '<div class="big num">' + money(iv.value) + '</div><div class="quiet">Implied launch value, range ' + money(iv.low) + ' to ' + money(iv.high) + '. Listed ' + (iv.days === null ? 'on an unknown date' : age(iv.days) + ' ago') + ' with no token on record.</div>' +
+      '<div class="big num">' + money(iv.value) + '</div><div class="quiet">Implied value (odds-weighted), range ' + money(iv.low) + ' to ' + money(iv.high) + '; if it launches, ' + money(iv.ifLaunched) + ', range ' + money(iv.ifLaunched * iv.low / iv.value) + ' to ' + money(iv.ifLaunched * iv.high / iv.value) + '. Listed ' + (iv.days === null ? 'on an unknown date' : age(iv.days) + ' ago') + ' with no token on record.</div>' +
       '<h3>How the value is built</h3><table class="mini"><thead><tr><th>Step</th><th class="r">Factor</th><th class="r">Value</th></tr></thead><tbody>' +
       '<tr><td>TVL in the snapshot</td><td></td><td class="r num">' + money(p.tvl_usd) + '</td></tr>' +
       factor('Carry', iv.carry, '7-day TVL ' + (p.change_7d === null ? 'not reported, so none' : (p.change_7d >= 0 ? '+' : '') + p.change_7d.toFixed(2) + '%, kept at half for 4 weeks')) +
@@ -273,7 +273,7 @@
       '<p class="quiet">' + (cat ? cat.n + ' ' + esc(p.category) + ' peers trade, led by ' + cat.peers.slice(0, 2).map((q) => esc(q.name) + ' at ' + q.multiple.toFixed(2) + '× TVL').join(' and ') : 'No ' + esc(p.category || '') + ' protocol trades yet') + (R.fit.useCategory ? '; their premium is in the value.' : '; the category premium failed the held-out test, so they are context, not inputs.') + '</p>' +
       '<h3>Farm plan</h3><dl class="facts"><div><dt>Farm on</dt><dd>' + esc(pl.chain) + '</dd></div><div><dt>Capital</dt><dd class="num">' + M.usd(pl.capital) + '</dd></div>' +
       '<div><dt>Expected per $1,000</dt><dd class="num">' + M.usd(pl.exp1k) + ' (' + pl.boostApr.toFixed(1) + '% a yr)</dd></div></dl>' +
-      '<p>' + verdictChip(pl).split('<div')[0] + ' ' + esc(pl.why) + '. Net after gas and bridging if the token launches at the low end, the model value or the high end: <b class="num">' + pl.scenarios.map((v) => (v < 0 ? '−' : '') + M.usd(Math.abs(v))).join(' / ') + '</b>.</p>' +
+      '<p>' + verdictChip(pl).split('<div')[0] + ' ' + esc(pl.why) + '. If it launches at ' + [iv.low, iv.value, iv.high].map((v) => money(iv.ifLaunched * v / iv.value)).join(' / ') + ' (low, middle and high of that if-launched range), the plan nets <b class="num">' + pl.scenarios.map((v) => (v < 0 ? '−' : '') + M.usd(Math.abs(v))).join(' / ') + '</b> after gas and bridging.</p>' +
       '<h3>Timeline: ' + pl.hold + ' days from the snapshot day</h3><table class="mini plan"><thead><tr><th>When</th><th>Step</th><th class="r">Cash</th><th class="r">Your time</th></tr></thead><tbody>' +
       pl.steps.map((s, i) => '<tr><td class="num">' + esc(s.day) + '</td><td><b>' + (i + 1) + '.</b> ' + esc(s.text) + '.<div class="psub">' + esc(s.cost) + '; ' + esc(s.time) + '</div></td><td class="r num">' + (s.usd ? M.usd(s.usd) : '–') + '</td><td class="r num">' + (s.min ? s.min + ' min' : '–') + '</td></tr>').join('') +
       '<tr><td></td><td><b>Total</b>, with ' + M.usd(pl.capital) + ' deployed for ' + pl.hold + ' days</td><td class="r num"><b>' + M.usd(pl.steps.reduce((t, s) => t + s.usd, 0)) + '</b></td><td class="r num"><b>' + pl.hours.toFixed(1) + ' h</b></td></tr></tbody></table>';
@@ -287,7 +287,7 @@
       ['Listed, no token', (r) => age(r.iv.days)], ['Carry', (r) => '×' + r.iv.carry.toFixed(3)], ['Launch TVL', (r) => money(r.iv.launchTvl)], ['If it launches', (r) => money(r.iv.ifLaunched)],
       ['Implied value', (r) => '<b>' + money(r.iv.value) + '</b>'], ['Range', (r) => money(r.iv.low) + ' to ' + money(r.iv.high)], ['Token odds', (r) => pctOf(r.iv.odds)],
       ['Farm verdict', (r) => verdictChip(r.plan).split('<div')[0]], ['Farm on', (r) => esc(r.plan.chain)], ['Capital', (r) => M.usd(r.plan.capital)], ['Gas', (r) => M.usd(r.plan.gas) + ', ' + r.plan.txs + ' transactions'],
-      ['Your time', (r) => r.plan.hours.toFixed(1) + ' hours over ' + r.plan.hold + ' days'], ['Expected per $1,000', (r) => M.usd(r.plan.exp1k)], ['Expected payoff', (r) => M.usd(r.plan.ev)], ['Break-even deposit', (r) => M.usd(r.plan.breakEven)]];
+      ['Your time', (r) => r.plan.hours.toFixed(1) + ' hours over ' + r.plan.hold + ' days'], ['Expected per $1,000', (r) => M.usd(r.plan.exp1k)], ['Deposit for $' + R.hourly + ' an hour', (r) => M.usd(r.plan.need)], ['Break-even deposit', (r) => M.usd(r.plan.breakEven)]];
     const best = list.reduce((b, r) => (r.plan.capital < b.plan.capital || (r.plan.capital === b.plan.capital && r.plan.need < b.plan.need) ? r : b));
     return '<h1>Comparing ' + list.length + ' protocols</h1><p class="lede">Same model, same assumptions. At $' + R.hourly + ' an hour for your time, ' + esc(best.p.name) + ' needs the smallest deposit: ' + M.usd(best.plan.capital) + '.</p>' +
       '<div class="sheet"><table class="cmp"><thead><tr><th></th>' + list.map((r) => '<th>' + esc(r.p.name) + (r.watch ? '<span class="tag w">Watchlist</span>' : '') + '<div class="psub"><button class="link" data-cmp="' + esc(r.p.slug) + '">Remove</button></div></th>').join('') + '</tr></thead><tbody>' +
