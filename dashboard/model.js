@@ -1,6 +1,6 @@
 /* Token Radar model, run twice: main.ts requires it to write board.json, the page loads it to rebuild
  * the same board, so every number on screen has this code behind it. Implied value, the rank:
- *   launch TVL  = TVL x carry      carry = (1 + change_7d / 100)^2 within 0.6..1.8: half this week's growth for 4 more weeks
+ *   launch TVL  = TVL x carry      carry = (1 + change_7d / 100)^2 within 0.6..1.8: this week's growth for two more weeks
  *   if launched = e^a x launchTVL^b   Huber fit of ln(market cap) on ln(TVL) over the snapshot's trading peers
  *                 (x a category premium only if it lowers the held-out error; tested every run)
  *   odds        = logistic fit of "records a token"; each candidate term (TVL, days listed, chains,
@@ -102,7 +102,7 @@
   const catPremium = (m, category, use) => (use && m.byCat[category] ? m.byCat[category].premium : 0);
   const logFair = (m, p) => m.a + m.b * Math.log(p.tvl_usd) + catPremium(m, p.category, true);
 
-  /** 5-fold held-out error (typical factor, e^median|log error|) of a flat multiple, the size curve, and curve plus category. */
+  /** 5-fold held-out error (e^median|log error|) of a flat multiple, the curve, and curve plus category. */
   function crossValidate(peers) {
     const e = { flat: [], size: [], full: [], resSize: [], resFull: [] };
     for (let k = 0; k < 5; k++) {
@@ -117,19 +117,6 @@
     return { flat: Math.exp(median(e.flat)), size: Math.exp(median(e.size)), full: Math.exp(median(e.full)), resSize: e.resSize, resFull: e.resFull };
   }
 
-  /** Solves A x = g by Gaussian elimination with partial pivoting (A is small and square). */
-  function solve(A, g) {
-    const n = g.length, M = A.map((row, i) => [...row, g[i]]);
-    for (let c = 0; c < n; c++) {
-      let piv = c;
-      for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
-      [M[c], M[piv]] = [M[piv], M[c]];
-      for (let r = c + 1; r < n; r++) { const f = M[r][c] / M[c][c]; for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k]; }
-    }
-    const x = new Array(n).fill(0);
-    for (let r = n - 1; r >= 0; r--) { let s = M[r][n]; for (let k = r + 1; k < n; k++) s -= M[r][k] * x[k]; x[r] = s / M[r][r]; }
-    return x;
-  }
   /** Candidate odds terms; fitOdds keeps each only if dropping it lowers the held-out AUC. */
   const ODDS_TERMS = ['TVL', 'days listed', 'chains', 'no listing date', '7-day growth', 'category'];
   const oddsRow = (p, days, keep, cats) => [1, Math.log(p.tvl_usd), Math.log(1 + (days === null ? 365 : days) / 30), Math.log(Math.max(1, p.chains.length)),
@@ -185,7 +172,7 @@
     return out;
   }
 
-  /** Each row's 5th to 95th percentile rank over 100 bootstrap refits of both the curve and the odds. */
+  /** Each row's rank range over 100 bootstrap refits of both the curve and the odds: the middle 90 draws. */
   function rankRanges(rows, fit) {
     let seed = 20261114;
     const next = () => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return seed / 4294967296; };
@@ -197,7 +184,7 @@
       rows.map((r, i) => ({ i, v: logIfLaunched(m, r.p, r.iv.launchTvl, fit.useCategory) + Math.log(sigmoid(dot(oddsRow(r.p, r.iv.days, O.keep, O.cats), beta))) }))
         .sort((u, v) => v.v - u.v || u.i - v.i).forEach((x, k) => ranks[x.i].push(k + 1));
     }
-    rows.forEach((r, i) => { const s = ranks[i].sort((u, v) => u - v); r.rankLow = s[4]; r.rankHigh = s[94]; });   // nearest-rank 5th and 95th of 100
+    rows.forEach((r, i) => { const s = ranks[i].sort((u, v) => u - v); r.rankLow = s[5]; r.rankHigh = s[94]; });   // draws 6 to 95 of 100 sorted: 90 of them
   }
 
   /** Peers, the fitted curve, its held-out test and the odds model, all from the snapshot. */
@@ -212,7 +199,7 @@
     peers.forEach((p) => m.byCat[p.category].peers.push({ slug: p.slug, name: p.name, tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd, multiple: p.mcap_usd / p.tvl_usd }));
     for (const c of Object.values(m.byCat)) c.peers.sort((u, v) => v.tvl_usd - u.tvl_usd);
     const cv = crossValidate(peers);
-    // The value band: the middle half of held-out (5-fold) errors of the curve in use, not in-sample ones.
+    // The value band: the middle half of held-out (5-fold) errors of the curve in use.
     const held = [...(cv.full < cv.size ? cv.resFull : cv.resSize)].sort((u, v) => u - v), hq = (f) => held[Math.round(f * (held.length - 1))];
     return { a: m.a, b: m.b, byCat: m.byCat, n, r2, low: hq(0.25), high: hq(0.75), peers, cv, wf: walkForward(peers), useCategory: cv.full < cv.size, odds: fitOdds(protocols, asOf) };
   }
@@ -226,7 +213,7 @@
     return { size: err((x) => m.a + m.b * x), flat: err((x) => x + flat), train: cut, test: dated.length - cut, split: dated[cut].listed_at };
   }
 
-  /** Half of this week's TVL growth kept for four more weeks: the TVL a launch would meet. */
+  /** This week's TVL growth compounded for two more weeks: the TVL a launch would meet. */
   const carry = (change7d) => Math.min(1.8, Math.max(0.6, (1 + finite(change7d, 0) / 100) ** 2));
   /** ln of the value if the token launched: the fitted curve read at the launch TVL, plus any category premium. */
   const logIfLaunched = (m, p, launchTvl, use) => m.a + m.b * Math.log(launchTvl) + catPremium(m, p.category, use);
@@ -278,7 +265,7 @@
     const weeks = Math.floor(hold / 7);   // weekly actions all fall before the exit day
     const txs = 4 + weeks;
     const gas = gasTx * txs, bridge = chain === 'Ethereum' ? 4 : 2, cost = gas + bridge;   // cash the plan spends besides capital
-    const hours = (2 + 5 + 10 + 2 + 15 + weeks * 10 + Math.ceil(hold / 14) * 5 + 15) / 60;   // the timeline's minutes, step by step
+    const hours = (2 + 5 + 10 + 2 + 15 + weeks * 10 + Math.floor(hold / 14) * 5 + 15) / 60;   // the timeline's minutes, step by step
     const per1k = (iv.ifLaunched * USER_SHARE * 1000) / p.tvl_usd;   // if the token launches
     const exp1k = (iv.value * USER_SHARE * 1000) / p.tvl_usd;        // at the implied (odds-weighted) value
     const breakEven = (cost / exp1k) * 1000;
@@ -301,23 +288,23 @@
       : 'TVL held steady this week, so one entry is enough';
     // Calendar dates counted from the snapshot day, which is day 0 of every plan.
     const on = (n) => { const d = new Date(Date.parse(o.asOf + 'T00:00:00Z') + n * DAY); return 'JanFebMarAprMayJunJulAugSepOctNovDec'.substr(d.getUTCMonth() * 3, 3) + ' ' + d.getUTCDate(); };
-    // A dated timeline: each step with its day, the cash it spends besides capital (usd) and your minutes (min).
+    // A dated timeline: each step's day, cash besides capital (usd) and minutes (min).
     const steps = [
-      { day: on(0) + ', first', text: 'Check the economics: at ' + usd(iv.value) + ' implied value (' + usd(iv.ifLaunched) + ' if it launches, at ' + Math.round(iv.odds * 100) + '% odds) and a ' + USER_SHARE * 100 + '% user share, each $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches), so ' + usd(capital) + ' over ' + hours.toFixed(1) + ' hours of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(cost) + ' of gas and bridging. Verdict ' + verdict + ': ' + why, cost: 'break-even deposit ' + usd(breakEven), time: '2 minutes', usd: 0, min: 2 },
+      { day: on(0) + ', first', text: 'Check the economics: at ' + usd(iv.value) + ' implied value (' + usd(iv.ifLaunched) + ' if it launches, at ' + Math.round(iv.odds * 100) + '% odds) and a ' + USER_SHARE * 100 + '% user share, each $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches), so ' + usd(capital) + ' over ' + hours.toFixed(1) + ' hours of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(cost) + ' of gas and bridging. Verdict ' + verdict + ': ' + why, cost: 'nothing; the break-even deposit is ' + usd(breakEven), time: '2 minutes', usd: 0, min: 2 },
       { day: on(0), text: 'Open a fresh wallet for ' + p.name + ' and fund it with only this plan: ' + usd(capital) + ' plus about ' + usd(gas) + ' of gas for ' + txs + ' transactions', cost: 'nothing to create', time: '5 minutes', usd: 0, min: 5 },
       { day: on(0), text: route, cost: 'about $' + bridge + ' if bridged, nothing when an exchange withdraws there directly', time: '10 minutes', usd: bridge, min: 10 },
       { day: on(0) + ', before depositing', text: risk + '. Then, each week, exit early if ' + p.name + "'s TVL falls below " + usd(p.tvl_usd * 0.75) + ' (a quarter under today) or it pauses withdrawals', cost: 'nothing; an early exit costs the last step\'s gas', time: '2 minutes now, then part of the weekly 10 minutes', usd: 0, min: 2 },
       { day: trend <= -5 ? on(0) + ' and ' + on(7) : on(0), text: action + '; ' + entry, cost: usd(capital) + ' of capital and about ' + usd(gasTx * 2) + ' of gas for approve and deposit', time: '15 minutes', usd: gasTx * 2, min: 15 },
       { day: on(7) + ' to ' + on(weeks * 7), text: 'Once a week for ' + weeks + ' weeks, ' + weekly + ' so the wallet shows activity in every weekly snapshot', cost: 'about ' + usd(gasTx * weeks) + ' of gas in all', time: '10 minutes a week', usd: gasTx * weeks, min: weeks * 10 },
-      { day: on(0) + ' to ' + on(hold), text: 'Keep the position for ' + hold + ' days' + (iv.days === null ? ' (listing date unknown, so a middle-length hold)' : !ageUp ? ' (a middle-length hold: in this fit the odds do not rise with days listed)' : ' (' + (hold === 30 ? 'a short' : hold === 45 ? 'a middle-length' : 'a long') + ' hold: ' + p.name + ' has gone ' + iv.days + ' days on DefiLlama with no token, and the fitted days-listed coefficient is +' + o.ageBeta.toFixed(2) + ', so odds rise with age)') + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.ceil(hold / 14) * 5 },
+      { day: on(0) + ' to ' + on(hold), text: 'Keep the position for ' + hold + ' days' + (iv.days === null ? ' (listing date unknown, so a middle-length hold)' : !ageUp ? ' (a middle-length hold: in this fit the odds do not rise with days listed)' : ' (' + (hold === 30 ? 'a short' : hold === 45 ? 'a middle-length' : 'a long') + ' hold: ' + p.name + ' has gone ' + iv.days + ' days on DefiLlama with no token, and the fitted days-listed coefficient is +' + o.ageBeta.toFixed(2) + ', so odds rise with age)') + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.floor(hold / 14) * 5 },
       { day: on(hold), text: 'Exit by withdrawing to the same wallet and back to ' + asset + '; keep a log of every transaction with dates for taxes and for a later claim', cost: 'about ' + usd(gasTx * 2) + ' of gas', time: '15 minutes', usd: gasTx * 2, min: 15 },
     ];
-    // What the plan nets after gas and bridging if the token does launch, at the low end, the model value or the high end.
+    // What the plan nets after gas and bridging if the token launches, across the band.
     const scenarios = [iv.low, iv.value, iv.high].map((v) => (per1k * capital * v) / iv.value / 1000 - cost);
     return { family: fam, chain, gasTx, hold, weeks, txs, gas, hours, per1k, exp1k, boostApr, breakEven, need, capital, ev, perHour, verdict, why, steps, scenarios };
   }
 
-  /** A step as one board.json string: action, then cost and time, cut at 600 characters (every step runs far past the 20 minimum). */
+  /** A step as one board.json string: action, cost and time, capped at 600 characters. */
   function stepText(s) {
     const t = s.text + '. Cost: ' + s.cost + '. Time: ' + s.time + '.';
     return t.length > 600 ? t.slice(0, 597) + '...' : t;
@@ -353,5 +340,21 @@
     return h.toString(16).padStart(8, '0');
   }
 
+  // The API (solve, below, is hoisted).
   return { buildRadar, checksum, stepText, usd };
+
+  /** Solves A x = g by Gaussian elimination with partial pivoting (A is small and square). */
+  function solve(A, g) {
+    const n = g.length, M = A.map((row, i) => [...row, g[i]]);
+    for (let c = 0; c < n; c++) {
+      let piv = c;
+      for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+      [M[c], M[piv]] = [M[piv], M[c]];
+      for (let r = c + 1; r < n; r++) { const f = M[r][c] / M[c][c]; for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k]; }
+    }
+    const x = new Array(n).fill(0);
+    for (let r = n - 1; r >= 0; r--) { let s = M[r][n]; for (let k = r + 1; k < n; k++) s -= M[r][k] * x[k]; x[r] = s / M[r][r]; }
+    return x;
+  }
+
 });
