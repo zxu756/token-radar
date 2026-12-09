@@ -1,13 +1,11 @@
-/* Token Radar model, run twice: main.ts requires it to write board.json, the page loads it to rebuild
- * the same board, so every number on screen has this code behind it. Implied value, the rank:
- *   launch TVL  = TVL x carry      carry = (1 + change_7d / 100)^2 within 0.6..1.8: this week's growth for two more weeks
- *   if launched = e^a x launchTVL^b   Huber fit of ln(market cap) on ln(TVL) over the snapshot's trading peers
- *                 (x a category premium only if it lowers the held-out error; tested every run)
- *   odds        = logistic fit of "records a token"; each candidate term (TVL, days listed, chains,
- *                 no listing date, 7-day growth, category) is kept only if it lifts the held-out AUC
- *   implied     = if launched x odds, with TVL and 7-day growth (via carry) entering through the curve, and time listed only through the kept odds terms
- * Every run tests the curve against one flat multiple (5-fold and walk-forward) and the odds (held-out AUC,
- * Brier), and refits both on bootstrap draws for rank ranges. No protocol is named; exchanges are set aside by name. */
+/* Token Radar model, run twice: main.ts writes board.json with it and the page rebuilds the same board.
+ *   launch TVL  = TVL x carry, carry = (1 + change_7d / 100)^2 within 0.6..1.8 (this week's growth, two more weeks)
+ *   if launched = e^a x launchTVL^b, a Huber fit of ln(market cap) on ln(TVL) over the trading peers
+ *   odds        = logistic fit of "records a token"; each term (TVL, days listed, chains, no listing date,
+ *                 7-day growth, category, a placebo) stays only if dropping it lowers the held-out AUC
+ *   implied     = if launched x odds. Tested every run: the curve against a flat multiple (5-fold, walk-forward),
+ *                 the value band's coverage of newer peers, the odds' AUC and Brier; bootstrap refits rank ranges.
+ * No protocol is named; exchanges are set aside by name. */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -118,9 +116,10 @@
   }
 
   /** Candidate odds terms; fitOdds keeps each only if dropping it lowers the held-out AUC. */
-  const ODDS_TERMS = ['TVL', 'days listed', 'chains', 'no listing date', '7-day growth', 'category'];
+  const ODDS_TERMS = ['TVL', 'days listed', 'chains', 'no listing date', '7-day growth', 'category', 'placebo noise'];
+  const noise = (slug) => { let h = 7; for (const c of slug) h = (h * 131 + c.charCodeAt(0)) % 100003; return h / 100003 - 0.5; };
   const oddsRow = (p, days, keep, cats) => [1, Math.log(p.tvl_usd), Math.log(1 + (days === null ? 365 : days) / 30), Math.log(Math.max(1, p.chains.length)),
-    days === null ? 1 : 0, Math.tanh(finite(p.change_7d, 0) / 20), cats[p.category] ?? cats._].filter((_, k) => !k || keep[k - 1]);
+    days === null ? 1 : 0, Math.tanh(finite(p.change_7d, 0) / 20), cats[p.category] ?? cats._, noise(p.slug)].filter((_, k) => !k || keep[k - 1]);
   const sigmoid = (z) => 1 / (1 + Math.exp(-z));
   const dot = (u, v) => u.reduce((s, x, i) => s + x * v[i], 0);
 
@@ -211,7 +210,10 @@
     const cut = Math.floor(dated.length * 0.6), old = dated.slice(0, cut), m = fitModel(old);
     const flat = median(old.map((p) => Math.log(p.mcap_usd / p.tvl_usd)));
     const err = (f) => Math.exp(median(dated.slice(cut).map((p) => Math.abs(Math.log(p.mcap_usd) - f(Math.log(p.tvl_usd))))));
-    return { size: err((x) => m.a + m.b * x), flat: err((x) => x + flat), train: cut, test: dated.length - cut, split: dated[cut].listed_at };
+    // Band honesty: the live band's method, run on the older peers, checked on the newer ones.
+    const held = [...crossValidate(old).resSize].sort((u, v) => u - v), q = (f) => held[Math.round(f * (held.length - 1))];
+    const inBand = dated.slice(cut).filter((p) => Math.abs(Math.log(p.mcap_usd) - m.a - m.b * Math.log(p.tvl_usd) - (q(0.25) + q(0.75)) / 2) <= (q(0.75) - q(0.25)) / 2).length;
+    return { size: err((x) => m.a + m.b * x), flat: err((x) => x + flat), train: cut, test: dated.length - cut, split: dated[cut].listed_at, inBand };
   }
 
   /** This week's TVL growth compounded for two more weeks: the TVL a launch would meet. */

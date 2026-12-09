@@ -9,9 +9,9 @@
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const FAMILY = { vault: 'Vaults', lending: 'Lending', dex: 'DEX', trade: 'Perps', bet: 'Predictions', rwa: 'RWA, stables', pay: 'Payments', btc: 'BTC', stake: 'Staking', chain: 'Chains', other: 'Other' };
   let BY_SLUG = new Map(R.rows.map((r) => [r.p.slug, r]));
-  const FLOOR = '$' + Math.round(R.floor / 1e6) + 'M';   // the watchlist floor, read from the snapshot
+  const FLOOR = '$' + Math.round(R.floor / 1e6) + 'M';   // the watchlist floor
   const VMAX = R.rows[0].iv.value, VMIN = R.rows[R.rows.length - 1].iv.value;
-  // Rings: the two largest powers of ten in the value range, inner first.
+  // Rings: the two largest powers of ten in range.
   const RINGS = [1e9, 1e8, 1e7, 1e6, 1e5].filter((v) => v <= VMAX && v >= VMIN).slice(0, 2);
   const ringName = (v) => '$' + (v >= 1e6 ? v / 1e6 + 'M' : v / 1e3 + 'K');
 
@@ -29,7 +29,7 @@
   const logPos = (v) => Math.max(0.03, (Math.log(v) - Math.log(VMIN)) / (Math.log(VMAX) - Math.log(VMIN)));
   const scopeOf = (r) => (r.watch ? 'watch' : r.above ? 'offlist' : 'early');
 
-  /* State: parsed from and written to the hash. */
+  /* State lives in the hash. */
   const DEFAULTS = { tab: 'board', q: '', cat: '', chain: '', scope: 'all', trend: 'all', verdict: '', sort: 'rank', dir: 'asc', p: '', cmp: '', share: '10', hour: '25' };
   const VERDICTS = ['Farm', 'Size up', 'Watch'];
   let S = read();
@@ -46,7 +46,7 @@
     location.hash = h.toString();
   }
   window.addEventListener('hashchange', () => { const had = S.p; S = read(); render(had); });
-  /** The sandbox: the user share and the hourly rate change every farm plan, never a value or a rank. */
+  /** Sandbox: share and hourly rate change the plans, never a value or rank. */
   function applyAssumptions() {
     const share = Math.min(50, Math.max(1, +S.share || 10)) / 100, hourly = Math.min(500, Math.max(1, +S.hour || 25));
     if (share === R.userShare && hourly === R.hourly) return;
@@ -67,7 +67,7 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
-  /* The board's rows after the filters, in the chosen order. */
+  /* The board's rows after the filters, sorted. */
   const SORTS = {
     rank: (r) => r.rank, name: (r) => r.p.name.toLowerCase(), tvl: (r) => r.p.tvl_usd, change: (r) => (r.p.change_7d === null ? -1e9 : r.p.change_7d),
     days: (r) => (r.iv.days === null ? -1 : r.iv.days), value: (r) => r.iv.value, odds: (r) => r.iv.odds,
@@ -93,7 +93,7 @@
     });
   }
 
-  /* Top bar: the snapshot, the board check and the views. */
+  /* Top bar: snapshot, board check, views. */
   function renderBar() {
     $('meta').innerHTML =
       '<div><dt>Snapshot</dt><dd>' + esc(R.as_of) + '</dd></div><div><dt>Source</dt><dd>DefiLlama protocols, ' + R.total + ' tracked</dd></div>' +
@@ -102,11 +102,11 @@
     $('tabs').innerHTML = tabs.map(([k, t]) => '<button role="tab" data-tab="' + k + '" aria-selected="' + (S.tab === k) + '">' + t + '</button>').join('');
   }
 
-  /* The radar scope: centre is the highest implied value, sectors are protocol families. */
+  /* The radar scope: centre is the highest value; sectors are families. */
   function scopeSvg(shown) {
     const cx = 160, cy = 160, RAD = 140;
     const fams = Object.keys(FAMILY).filter((f) => R.rows.some((r) => r.plan.family === f));
-    // A family's sector width follows √count + 1, so crowded ones get room.
+    // Sector width follows √count + 1.
     const weight = fams.map((f) => Math.sqrt(R.rows.filter((r) => r.plan.family === f).length) + 1);
     const total = weight.reduce((x, y) => x + y, 0);
     const start = weight.map((w, i) => (weight.slice(0, i).reduce((x, y) => x + y, 0) / total) * Math.PI * 2 - Math.PI / 2);
@@ -134,7 +134,7 @@
       s += '<circle class="blip' + (shown.has(r) ? '' : ' dim') + '" data-slug="' + esc(r.p.slug) + '" tabindex="-1" cx="' + (cx + rad * Math.cos(a)).toFixed(1) + '" cy="' + (cy + rad * Math.sin(a)).toFixed(1) +
         '" r="' + size.toFixed(1) + '" fill="' + colour[scopeOf(r)] + '"><title>#' + r.rank + ' ' + esc(r.p.name) + ': ' + money(r.iv.value) + '</title></circle>';
     }
-    for (const v of RINGS) {   // each ring's label sits where the ring is farthest from any blip
+    for (const v of RINGS) {   // label where the ring is farthest from blips
       const at = (d) => [cx + radius(v) * Math.cos(d / 57.3), cy + radius(v) * Math.sin(d / 57.3)], room = (d) => Math.min(...pts.map(([x, y, z]) => Math.hypot((x - at(d)[0]) / 1.6, y - at(d)[1]) - z));
       const [x, y] = at([...Array(120).keys()].map((k) => k * 3).reduce((b, d) => (room(d) > room(b) ? d : b)));
       s += '<text class="ring" text-anchor="middle" x="' + x.toFixed(1) + '" y="' + (y + 3).toFixed(1) + '">' + ringName(v) + '</text>';
@@ -142,7 +142,7 @@
     return s + '</svg>';
   }
 
-  /* The fit: trading peers (grey), the Huber line (magenta) and the ranked rows on it. */
+  /* The fit: peers (grey), the Huber line and the ranked rows. */
   function fitSvg() {
     const W = 312, H = 132, x0 = 6.6, x1 = 10.6, y0 = 4.6, y1 = 11;
     const X = (v) => 36 + ((Math.log10(v) - x0) / (x1 - x0)) * (W - 42), Y = (v) => H - 18 - ((Math.log10(v) - y0) / (y1 - y0)) * (H - 26);
@@ -176,6 +176,7 @@
       '<div class="formula"><b>implied</b> = if launched × odds<br>if launched = e<sup>' + F.a.toFixed(2) + '</sup> × (TVL × 7-day carry)<sup>' + F.b.toFixed(2) + '</sup>, Huber fit on ' + F.n + ' trading peers<br>odds = logistic fit on ' + oddsTerms(true) + '</div>' +
       '<dl class="keys"><dt>5-fold held-out error, curve (flat multiple)</dt><dd class="num ok">' + x1(F.cv.size) + ' (' + x1(F.cv.flat) + ')</dd>' +
       '<dt title="Fitted on peers listed before ' + F.wf.split + ', tested on those listed after">Walk-forward: ' + F.wf.train + ' fit, ' + F.wf.test + ' tested</dt><dd class="num ok">' + x1(F.wf.size) + ' (' + x1(F.wf.flat) + ')</dd>' +
+      '<dt>Newer peers in the band (stated 50%)</dt><dd class="num ok">' + F.wf.inBand + '/' + F.wf.test + '</dd>' +
       '<dt>With category premium</dt><dd class="num">' + x1(F.cv.full) + (F.useCategory ? ', kept' : ', left out') + '</dd><dt>Token odds, held-out AUC</dt><dd class="num ok">' + O.auc.toFixed(3) + '</dd>' +
       '<dt>Token odds, held-out Brier (guess ' + O.base.toFixed(3) + ')</dt><dd class="num ok">' + O.brier.toFixed(3) + '</dd>' +
       '<dt>All ' + O.terms.length + ' terms: AUC ' + O.full.toFixed(3) + '</dt><dd class="num">baseline</dd>' + O.terms.map((t) => '<dt>Without ' + t.name + ': AUC ' + t.without.toFixed(3) + '</dt><dd class="' + (t.kept ? 'ok">kept' : 'down">dropped') + '</dd>').join('') + '</dl>' +
@@ -196,15 +197,16 @@
     return [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
   }
   const verdictChip = (pl) => '<span class="verdict v' + VERDICTS.indexOf(pl.verdict) + '">' + pl.verdict + '</span><div class="psub nw">' + esc(pl.chain) + (S.chain && S.chain !== pl.chain ? ' (plan chain)' : '') + ', ' + (pl.verdict === 'Watch' ? 'needs ' + M.usd(pl.need) : M.usd(pl.capital)) + '</div>';
-  /** The evidence strip: each claim the board makes, checked in this page on every load. */
+  /** The evidence strip: each claim, checked on every load. */
   function evidence(watch) {
     const lens = R.rows.flatMap((r) => r.plan.steps.map((s) => M.stepFull(s).length));
     const gate = R.rows.length >= 100 && watch === R.watchlist && R.rows.every((r, i) => r.rank === i + 1 && (!i || r.iv.value <= R.rows[i - 1].iv.value)) && Math.min(...lens) >= 20 && Math.max(...lens) <= 600 &&
-      R.rows.every((r) => r.plan.steps.every((s) => s.day && s.min >= 0) && Math.abs(r.plan.steps.reduce((t, s) => t + s.min, 0) - r.plan.hours * 60) < 0.01);   // every plan dated, its minutes adding up
+      R.rows.every((r) => r.plan.steps.every((s) => s.day && s.min >= 0) && Math.abs(r.plan.steps.reduce((t, s) => t + s.min, 0) - r.plan.hours * 60) < 0.01);   // plans dated, minutes add up
     const item = (ok, b, t) => '<li class="' + (ok ? 'ok' : 'down') + '"><b>' + b + '</b> ' + t + '</li>';
     return '<ul class="strip">' + item(watch === R.watchlist, watch + '/' + R.watchlist, 'watchlist') + item(R.rows.length + R.trading.length + R.recorded.length + R.aside.length === R.total, R.total, 'accounted for') +
-      item(R.fit.cv.size < R.fit.cv.flat && R.fit.wf.size < R.fit.wf.flat, x1(R.fit.cv.size) + ' ' + x1(R.fit.wf.size), 'out of sample (flat ' + x1(R.fit.cv.flat) + ' ' + x1(R.fit.wf.flat) + ')') +
-      item(R.fit.odds.auc > 0.5, 'AUC ' + R.fit.odds.auc.toFixed(2), 'Brier ' + R.fit.odds.brier.toFixed(3)) + item(gate, gate ? 'Gate passes' : 'Gate fails', R.rows.length + ' dated plans, ' + Math.min(...lens) + '–' + Math.max(...lens) + ' chars') + '</ul>';
+      item(R.fit.cv.size < R.fit.cv.flat && R.fit.wf.size < R.fit.wf.flat, x1(R.fit.cv.size) + ' ' + x1(R.fit.wf.size), 'held out (flat ' + x1(R.fit.cv.flat) + ' ' + x1(R.fit.wf.flat) + ')') +
+      item(Math.abs(R.fit.wf.inBand / R.fit.wf.test - 0.5) <= 0.15, R.fit.wf.inBand + '/' + R.fit.wf.test, 'newer peers in band') +
+      item(R.fit.odds.auc > 0.5 && !R.fit.odds.terms.find((t) => t.name === 'placebo noise').kept, 'AUC ' + R.fit.odds.auc.toFixed(2), 'placebo dropped') + item(gate, gate ? 'Gate passes' : 'Gate fails', R.rows.length + ' dated plans') + '</ul>';
   }
   function renderBoard(rows) {
     const watch = R.rows.filter((r) => r.watch).length, off = R.rows.filter((r) => scopeOf(r) === 'offlist').length;
@@ -212,7 +214,7 @@
     const filtered = S.q || S.cat || S.chain || S.scope !== 'all' || S.trend !== 'all' || S.verdict;
     let h = '<h1>' + R.rows.length + ' protocols with no token on record, ranked by implied value</h1>' +
       '<p class="lede">All ' + R.watchlist + ' watchlist protocols plus ' + (R.rows.length - watch) + ' more: ' + off + ' over the ' + FLOOR + ' floor that the house list leaves out and ' + (R.rows.length - watch - off) +
-      ' early ones under it. Implied value is a model estimate, not a price. Keys: / search, j k move, Enter open, c compare.' + (S.chain ? ' A protocol matches ' + esc(S.chain) + ' if it lists that chain; its plan farms on the cheapest of its first three.' : '') + '</p>' + evidence(watch) +
+      ' early ones under it. Implied value is a model estimate, not a price. Keys: / search, Enter open, c compare.' + (S.chain ? ' A protocol matches ' + esc(S.chain) + ' if it lists that chain; its plan farms on the cheapest of its first three.' : '') + '</p>' + evidence(watch) +
       '<div class="filters"><label class="field">Search<input id="q" type="search" value="' + esc(S.q) + '" placeholder="Search protocols"></label>' +
       '<label class="field">Category<select id="cat">' + options(tally(R.rows.map((r) => r.p.category || 'Uncategorised')), S.cat, 'All categories') + '</select></label>' +
       '<label class="field">Chain<select id="chain">' + options(tally(R.rows.flatMap((r) => r.p.chains)).filter((c) => c[1] > 1), S.chain, 'All chains') + '</select></label>' +
@@ -237,7 +239,7 @@
     return h + '</tbody></table></div>';
   }
 
-  /* Live tokens: every trading protocol (the fit's peers; exchanges marked) and the recorded-only count. */
+  /* Live tokens: the trading protocols and the recorded-only count. */
   function simpleTable(cols, rows) {
     return '<div class="sheet"><table><thead><tr>' + cols.map((c) => '<th class="' + (c[2] || '') + '"><span class="th">' + c[0] + '</span></th>').join('') + '</tr></thead><tbody>' +
       (rows.length ? rows.map((r) => '<tr>' + cols.map((c) => '<td class="' + (c[2] || '') + '">' + c[1](r) + '</td>').join('') + '</tr>').join('') : '<tr><td class="empty" colspan="' + cols.length + '">Nothing matches the search.</td></tr>') + '</tbody></table></div>';
@@ -316,7 +318,7 @@
     if (q && document.activeElement === document.body && S.q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
   }
 
-  /* One set of delegated listeners for every control the views draw. */
+  /* Delegated listeners for every control. */
   document.addEventListener('click', (e) => {
     const t = e.target.closest('[data-tab],[data-sort],[data-scope],[data-clear],[data-close],[data-cmp],[data-csv],tr[data-slug],.blip');
     if (!t) { if (e.target.id === 'scrim') set({ p: '' }); return; }
@@ -329,18 +331,14 @@
     else if ('close' in t.dataset) set({ p: '' });
     else if (t.dataset.slug) { lastRow = t.dataset.slug; set({ p: t.dataset.slug }); }
   });
-  /** Keys: / search, j and k move between rows, Enter opens, c compares, Esc closes. */
+  /** Keys: / search, Enter opens, c compares, Esc closes. */
   document.addEventListener('keydown', (e) => {
     const slug = S.p || (e.target.dataset && e.target.dataset.slug);
     if (e.key === 'Escape' && S.p) set({ p: '' });
     else if (/^(INPUT|SELECT)$/.test(e.target.tagName) || e.metaKey || e.ctrlKey) return;
     else if (e.key === 'Enter' && e.target.matches('tr[data-slug]')) { lastRow = e.target.dataset.slug; set({ p: e.target.dataset.slug }); }
     else if (e.key === '/' && $('q')) { e.preventDefault(); $('q').focus(); }
-    else if (e.key === 'j' || e.key === 'k') {
-      const rs = [...document.querySelectorAll('tr[data-slug]')], at = rs.indexOf(document.activeElement);
-      const to = rs[Math.max(0, Math.min(rs.length - 1, at + (e.key === 'j' ? 1 : -1)))];
-      if (to) to.focus();
-    } else if (e.key === 'c' && slug) toggleCmp(slug);
+    else if (e.key === 'c' && slug) toggleCmp(slug);
   });
   document.addEventListener('change', (e) => { if (['cat', 'chain', 'trend', 'verdict', 'share', 'hour'].includes(e.target.id)) set({ [e.target.id]: e.target.value }); });
   let typing;
