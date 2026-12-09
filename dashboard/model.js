@@ -130,9 +130,9 @@
   }
   /** Odds features: size, age, reach (chains), a missing listing date, and this week's TVL growth. */
   /** Candidate odds terms; fitOdds keeps each only if dropping it lowers the held-out AUC. */
-  const ODDS_TERMS = ['TVL', 'days with no token', 'chains', 'no listing date', '7-day growth'];
-  const oddsRow = (p, days, keep) => [1, Math.log(p.tvl_usd), Math.log(1 + (days === null ? 365 : days) / 30), Math.log(Math.max(1, p.chains.length)),
-    days === null ? 1 : 0, Math.tanh(finite(p.change_7d, 0) / 20)].filter((_, k) => !k || keep[k - 1]);
+  const ODDS_TERMS = ['TVL', 'days with no token', 'chains', 'no listing date', '7-day growth', 'category'];
+  const oddsRow = (p, days, keep, cats) => [1, Math.log(p.tvl_usd), Math.log(1 + (days === null ? 365 : days) / 30), Math.log(Math.max(1, p.chains.length)),
+    days === null ? 1 : 0, Math.tanh(finite(p.change_7d, 0) / 20), cats[p.category] ?? cats._].filter((_, k) => !k || keep[k - 1]);
   const sigmoid = (z) => 1 / (1 + Math.exp(-z));
   const dot = (u, v) => u.reduce((s, x, i) => s + x * v[i], 0);
 
@@ -159,19 +159,29 @@
   /** Fitted on every protocol the watchlist rule admits (exchanges and staked or bridged products left out). */
   function fitOdds(protocols, asOf) {
     const U = protocols.filter((p) => p.tvl_usd > 0 && setAsideReason(p) === null);
-    const y = U.map((p) => (tokenStatus(p) === 'none' ? 0 : 1));
+    const y = U.map((p) => (tokenStatus(p) === 'none' ? 0 : 1)), days = U.map((p) => ageDays(asOf, p.listed_at));
+    // Held out in 5 folds; the category term's rates come from each fold's training rows only.
     const heldOut = (keep) => {
-      const X = U.map((p) => oddsRow(p, ageDays(asOf, p.listed_at), keep)), held = [], lab = [];
+      const held = [], lab = [];
       for (let k = 0; k < 5; k++) {
-        const b = logistic(X.filter((_, i) => i % 5 !== k), y.filter((_, i) => i % 5 !== k));
-        X.forEach((row, i) => { if (i % 5 === k) { held.push(dot(row, b)); lab.push(y[i]); } });
+        const ty = y.filter((_, i) => i % 5 !== k), cats = catRates(U.filter((_, i) => i % 5 !== k), ty);
+        const b = logistic(U.map((p, i) => oddsRow(p, days[i], keep, cats)).filter((_, i) => i % 5 !== k), ty);
+        U.forEach((p, i) => { if (i % 5 === k) { held.push(dot(oddsRow(p, days[i], keep, cats), b)); lab.push(y[i]); } });
       }
-      return { X, auc: auc(held, lab), brier: held.reduce((s, z, i) => s + (sigmoid(z) - lab[i]) ** 2, 0) / held.length };
+      return { auc: auc(held, lab), brier: held.reduce((s, z, i) => s + (sigmoid(z) - lab[i]) ** 2, 0) / held.length };
     };
     const all = heldOut(ODDS_TERMS.map(() => true));
     const terms = ODDS_TERMS.map((name, j) => { const without = heldOut(ODDS_TERMS.map((_, k) => k !== j)).auc; return { name, without, kept: without < all.auc - 0.001 }; });
     const keep = terms.map((t) => t.kept), fin = heldOut(keep), share = y.filter(Boolean).length / y.length;
-    return { beta: logistic(fin.X, y), keep, terms, full: all.auc, X: fin.X, y, n: U.length, withToken: y.filter(Boolean).length, auc: fin.auc, brier: fin.brier, base: share * (1 - share) };
+    const cats = catRates(U, y), X = U.map((p, i) => oddsRow(p, days[i], keep, cats));
+    return { beta: logistic(X, y), keep, cats, terms, full: all.auc, X, y, n: U.length, withToken: y.filter(Boolean).length, auc: fin.auc, brier: fin.brier, base: share * (1 - share) };
+  }
+  /** Each category's token rate in `rows`, pulled toward the overall rate by two pseudo-protocols, as log-odds. */
+  function catRates(rows, ys) {
+    const base = ys.reduce((s, v) => s + v, 0) / ys.length, c = {}, out = { _: Math.log(base / (1 - base)) };
+    rows.forEach((p, i) => { const e = c[p.category] || (c[p.category] = [0, 0]); e[0] += ys[i]; e[1]++; });
+    for (const [k, [t, n]] of Object.entries(c)) { const r = (t + 2 * base) / (n + 2); out[k] = Math.log(r / (1 - r)); }
+    return out;
   }
 
   /** Each row's 5th to 95th percentile rank over 100 bootstrap refits of both the curve and the odds. */
@@ -183,7 +193,7 @@
     for (let d = 0; d < 100; d++) {
       const m = fitModel(draw(fit.n).map((i) => fit.peers[i]));
       const pick = draw(O.X.length), beta = logistic(pick.map((i) => O.X[i]), pick.map((i) => O.y[i]));
-      rows.map((r, i) => ({ i, v: logIfLaunched(m, r.p, r.iv.launchTvl, fit.useCategory) + Math.log(sigmoid(dot(oddsRow(r.p, r.iv.days, O.keep), beta))) }))
+      rows.map((r, i) => ({ i, v: logIfLaunched(m, r.p, r.iv.launchTvl, fit.useCategory) + Math.log(sigmoid(dot(oddsRow(r.p, r.iv.days, O.keep, O.cats), beta))) }))
         .sort((u, v) => v.v - u.v || u.i - v.i).forEach((x, k) => ranks[x.i].push(k + 1));
     }
     rows.forEach((r, i) => { const s = ranks[i].sort((u, v) => u - v); r.rankLow = s[5]; r.rankHigh = s[94]; });
@@ -224,7 +234,7 @@
     const days = ageDays(asOf, p.listed_at), c = carry(p.change_7d), launchTvl = p.tvl_usd * c;
     const premium = Math.exp(catPremium(fit, p.category, fit.useCategory));
     const ifLaunched = Math.exp(logIfLaunched(fit, p, launchTvl, fit.useCategory));
-    const odds = sigmoid(dot(oddsRow(p, days, fit.odds.keep), fit.odds.beta));
+    const odds = sigmoid(dot(oddsRow(p, days, fit.odds.keep, fit.odds.cats), fit.odds.beta));
     const value = Math.max(1, Math.round(ifLaunched * odds));
     const cat = fit.byCat[p.category];
     return { days, carry: c, launchTvl, premium, ifLaunched, odds, value, low: Math.round(value * Math.exp(fit.low)), high: Math.round(value * Math.exp(fit.high)), peers: cat ? cat.n : 0 };
@@ -282,16 +292,18 @@
       : trend >= 5 ? 'TVL grew ' + trend.toFixed(1) + '% this week, so enter now while the pool is still small'
       : 'TVL held steady this week, so one entry is enough';
     const bridge = chain === 'Ethereum' ? 4 : 2;
+    // Calendar dates counted from the snapshot day, which is day 0 of every plan.
+    const on = (n) => { const d = new Date(Date.parse(o.asOf + 'T00:00:00Z') + n * DAY); return 'JanFebMarAprMayJunJulAugSepOctNovDec'.substr(d.getUTCMonth() * 3, 3) + ' ' + d.getUTCDate(); };
     // A dated timeline: each step with its day, the cash it spends besides capital (usd) and your minutes (min).
     const steps = [
-      { day: 'Day 0, first', text: 'Check the economics: at ' + usd(iv.value) + ' implied value (' + usd(iv.ifLaunched) + ' if it launches, at ' + Math.round(iv.odds * 100) + '% odds) and a ' + USER_SHARE * 100 + '% user share, each $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches), so ' + usd(capital) + ' over ' + hours.toFixed(1) + ' hours of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(gas) + ' of gas. ' + verdict + ': ' + why, cost: 'break-even deposit ' + usd(breakEven), time: '2 minutes', usd: 0, min: 2 },
-      { day: 'Day 0', text: 'Open a fresh wallet for ' + p.name + ' and fund it with only this plan: ' + usd(capital) + ' plus about ' + usd(gas) + ' of gas for ' + txs + ' transactions', cost: 'nothing to create', time: '5 minutes', usd: 0, min: 5 },
-      { day: 'Day 0', text: route, cost: 'about $' + bridge + ' if bridged, nothing when an exchange withdraws there directly', time: '10 minutes', usd: bridge, min: 10 },
-      { day: trend <= -5 ? 'Days 0 and 7' : 'Day 0', text: action + '; ' + entry, cost: usd(capital) + ' of capital and about ' + usd(gasTx * 2) + ' of gas for approve and deposit', time: '15 minutes', usd: gasTx * 2, min: 15 },
-      { day: 'Days 7 to ' + weeks * 7, text: 'Once a week for ' + weeks + ' weeks, ' + weekly + ' so the wallet shows activity in every weekly snapshot', cost: 'about ' + usd(gasTx * weeks) + ' of gas in all', time: '10 minutes a week', usd: gasTx * weeks, min: weeks * 10 },
+      { day: on(0) + ', first', text: 'Check the economics: at ' + usd(iv.value) + ' implied value (' + usd(iv.ifLaunched) + ' if it launches, at ' + Math.round(iv.odds * 100) + '% odds) and a ' + USER_SHARE * 100 + '% user share, each $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches), so ' + usd(capital) + ' over ' + hours.toFixed(1) + ' hours of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(gas) + ' of gas. ' + verdict + ': ' + why, cost: 'break-even deposit ' + usd(breakEven), time: '2 minutes', usd: 0, min: 2 },
+      { day: on(0), text: 'Open a fresh wallet for ' + p.name + ' and fund it with only this plan: ' + usd(capital) + ' plus about ' + usd(gas) + ' of gas for ' + txs + ' transactions', cost: 'nothing to create', time: '5 minutes', usd: 0, min: 5 },
+      { day: on(0), text: route, cost: 'about $' + bridge + ' if bridged, nothing when an exchange withdraws there directly', time: '10 minutes', usd: bridge, min: 10 },
+      { day: trend <= -5 ? on(0) + ' and ' + on(7) : on(0), text: action + '; ' + entry, cost: usd(capital) + ' of capital and about ' + usd(gasTx * 2) + ' of gas for approve and deposit', time: '15 minutes', usd: gasTx * 2, min: 15 },
+      { day: on(7) + ' to ' + on(weeks * 7), text: 'Once a week for ' + weeks + ' weeks, ' + weekly + ' so the wallet shows activity in every weekly snapshot', cost: 'about ' + usd(gasTx * weeks) + ' of gas in all', time: '10 minutes a week', usd: gasTx * weeks, min: weeks * 10 },
       { day: 'Every week', text: risk + '. Exit early if ' + p.name + "'s TVL falls below " + usd(p.tvl_usd * 0.75) + ' (a quarter under today) or it pauses withdrawals', cost: 'nothing; an early exit costs the last step\'s gas', time: 'part of the weekly 10 minutes', usd: 0, min: 0 },
-      { day: 'Days 0 to ' + hold, text: 'Keep the position for ' + hold + ' days' + (iv.days === null ? ' (listing date unknown)' : ', since ' + p.name + ' has run ' + iv.days + ' days with no token on record') + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.ceil(hold / 14) * 5 },
-      { day: 'Day ' + hold, text: 'Exit by withdrawing to the same wallet and back to ' + asset + '; keep a log of every transaction with dates for taxes and for a later claim', cost: 'about ' + usd(gasTx * 2) + ' of gas', time: '15 minutes', usd: gasTx * 2, min: 15 },
+      { day: on(0) + ' to ' + on(hold), text: 'Keep the position for ' + hold + ' days' + (iv.days === null ? ' (listing date unknown)' : ', since ' + p.name + ' has run ' + iv.days + ' days with no token on record') + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.ceil(hold / 14) * 5 },
+      { day: on(hold), text: 'Exit by withdrawing to the same wallet and back to ' + asset + '; keep a log of every transaction with dates for taxes and for a later claim', cost: 'about ' + usd(gasTx * 2) + ' of gas', time: '15 minutes', usd: gasTx * 2, min: 15 },
     ];
     // What the plan nets after gas if the token launches at the low end, the model value or the high end.
     const scenarios = [iv.low, iv.value, iv.high].map((v) => (ev * v) / iv.value - gas);
@@ -306,7 +318,7 @@
 
   /** The whole radar from the snapshot: ranked rows, trading peers, recorded tokens and the set-aside list. */
   function buildRadar(snap, opts) {
-    const o = { userShare: USER_SHARE, hourly: HOURLY, ...opts };
+    const o = { userShare: USER_SHARE, hourly: HOURLY, asOf: snap.as_of, ...opts };
     const fit = fitPeers(snap.protocols, snap.as_of);
     const watch = new Set(snap.watchlist);
     const rows = [], trading = [], recorded = [], aside = [];
