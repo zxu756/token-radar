@@ -5,7 +5,7 @@
  *                 (x a category premium only if it lowers the held-out error; tested every run)
  *   odds        = logistic fit of "records a token"; each candidate term (TVL, days listed, chains,
  *                 no listing date, 7-day growth, category) is kept only if it lifts the held-out AUC
- *   implied     = if launched x odds, so TVL enters through both fits, 7-day growth through carry and the odds, time listed through the odds
+ *   implied     = if launched x odds, with TVL, 7-day growth (via carry) and time listed entering through the curve and the kept odds terms
  * Every run tests the curve against one flat multiple (5-fold and walk-forward) and the odds (held-out AUC,
  * Brier), and refits both on bootstrap draws for rank ranges. No protocol is named; exchanges are set aside by name. */
 (function (root, factory) {
@@ -261,9 +261,8 @@
     const chain = farmChain(p.chains);
     const gasTx = finite(GAS[chain], 0.25);
     const firstGas = finite(GAS[p.chains[0]], 0.25);
-    // Older protocols get a shorter hold only when the fitted days-listed coefficient says odds rise with age.
-    const ageUp = (o.ageBeta || 0) > 0;
-    const hold = iv.days === null || !ageUp ? 45 : iv.days < 180 ? 60 : iv.days < 365 ? 45 : 30;
+    // One hold for every plan: the odds say whether a token comes, not when, so the plan re-checks at the end.
+    const hold = 45;
     const weeks = Math.floor(hold / 7);   // weekly actions all fall before the exit day
     const split = finite(p.change_7d, 0) <= -5;   // two halves: one more approve and deposit
     const txs = 4 + weeks + (split ? 2 : 0);
@@ -299,7 +298,7 @@
       { day: on(0) + ', before depositing', text: risk + '. Then, each week, exit early if ' + p.name + "'s TVL falls below " + usd(p.tvl_usd * 0.75) + ' (a quarter under today) or it pauses withdrawals', cost: 'nothing; an early exit costs the last step\'s gas', time: '2 minutes now, then part of the weekly 10 minutes', usd: 0, min: 2 },
       { day: split ? on(0) + ' and ' + on(7) : on(0), text: action + '. ' + entry[0].toUpperCase() + entry.slice(1), cost: usd(capital) + ' deposited and about ' + usd(gasTx * (split ? 4 : 2)) + ' of gas', time: split ? '15 minutes, then 10' : '15 minutes', usd: gasTx * (split ? 4 : 2), min: split ? 25 : 15 },
       { day: on(7) + ' to ' + on(weeks * 7), text: 'Once a week for ' + weeks + ' weeks, ' + weekly + ' so the wallet shows activity in every weekly snapshot', cost: 'about ' + usd(gasTx * weeks) + ' of gas in all', time: '10 minutes a week', usd: gasTx * weeks, min: weeks * 10 },
-      { day: on(0) + ' to ' + on(hold), text: 'Keep the position for ' + hold + ' days' + (iv.days === null ? ' (listing date unknown, so a middle-length hold)' : !ageUp ? ' (a middle-length hold: in this fit the odds do not rise with days listed)' : ' (' + (hold === 30 ? 'a short' : hold === 45 ? 'a middle-length' : 'a long') + ' hold: ' + p.name + ' has gone ' + iv.days + ' days on DefiLlama with no token, and the fitted days-listed coefficient is +' + o.ageBeta.toFixed(2) + '; in the fit older protocols more often have one)') + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.floor(hold / 14) * 5 },
+      { day: on(0) + ' to ' + on(hold), text: 'Keep the position for ' + hold + ' days, then re-check this board: it gives odds, not a launch date' + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.floor(hold / 14) * 5 },
       { day: on(hold), text: 'Exit by withdrawing to the same wallet and back to ' + asset + '; keep a log of every transaction with dates for taxes and for a later claim', cost: 'about ' + usd(gasTx * 2) + ' of gas', time: '15 minutes', usd: gasTx * 2, min: 15 },
     ];
     // What the plan nets after gas and bridging if the token launches, across the band.
@@ -318,7 +317,6 @@
   function buildRadar(snap, opts) {
     const o = { userShare: USER_SHARE, hourly: HOURLY, asOf: snap.as_of, ...opts };
     const fit = fitPeers(snap.protocols, snap.as_of);
-    o.ageBeta = fit.odds.keep[1] ? fit.odds.beta[1 + (fit.odds.keep[0] ? 1 : 0)] : 0;   // the days-listed term's coefficient, if kept
     const watch = new Set(snap.watchlist);
     const rows = [], trading = [], recorded = [], aside = [];
     for (const p of snap.protocols) {
