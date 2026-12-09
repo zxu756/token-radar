@@ -3,9 +3,9 @@
  *   launch TVL  = TVL x carry      carry = (1 + change_7d / 100)^2 within 0.6..1.8: half this week's growth for 4 more weeks
  *   if launched = e^a x launchTVL^b   Huber fit of ln(market cap) on ln(TVL) over the snapshot's trading peers
  *                 (x a category premium only if it lowers the held-out error; tested every run)
- *   odds        = logistic fit of "records a token"; each candidate term (TVL, days with no token, chains,
+ *   odds        = logistic fit of "records a token"; each candidate term (TVL, days listed, chains,
  *                 no listing date, 7-day growth, category) is kept only if it lifts the held-out AUC
- *   implied     = if launched x odds, so TVL, 7-day growth and time with no token all enter through fits
+ *   implied     = if launched x odds, so TVL, 7-day growth and time listed with no token all enter through fits
  * Every run tests the curve against one flat multiple (5-fold and walk-forward) and the odds (held-out AUC,
  * Brier), and refits both on bootstrap draws for rank ranges. No protocol is named here. */
 (function (root, factory) {
@@ -129,7 +129,7 @@
     return x;
   }
   /** Candidate odds terms; fitOdds keeps each only if dropping it lowers the held-out AUC. */
-  const ODDS_TERMS = ['TVL', 'days with no token', 'chains', 'no listing date', '7-day growth', 'category'];
+  const ODDS_TERMS = ['TVL', 'days listed', 'chains', 'no listing date', '7-day growth', 'category'];
   const oddsRow = (p, days, keep, cats) => [1, Math.log(p.tvl_usd), Math.log(1 + (days === null ? 365 : days) / 30), Math.log(Math.max(1, p.chains.length)),
     days === null ? 1 : 0, Math.tanh(finite(p.change_7d, 0) / 20), cats[p.category] ?? cats._].filter((_, k) => !k || keep[k - 1]);
   const sigmoid = (z) => 1 / (1 + Math.exp(-z));
@@ -302,7 +302,7 @@
       { day: trend <= -5 ? on(0) + ' and ' + on(7) : on(0), text: action + '; ' + entry, cost: usd(capital) + ' of capital and about ' + usd(gasTx * 2) + ' of gas for approve and deposit', time: '15 minutes', usd: gasTx * 2, min: 15 },
       { day: on(7) + ' to ' + on(weeks * 7), text: 'Once a week for ' + weeks + ' weeks, ' + weekly + ' so the wallet shows activity in every weekly snapshot', cost: 'about ' + usd(gasTx * weeks) + ' of gas in all', time: '10 minutes a week', usd: gasTx * weeks, min: weeks * 10 },
       { day: 'Every week', text: risk + '. Exit early if ' + p.name + "'s TVL falls below " + usd(p.tvl_usd * 0.75) + ' (a quarter under today) or it pauses withdrawals', cost: 'nothing; an early exit costs the last step\'s gas', time: 'part of the weekly 10 minutes', usd: 0, min: 0 },
-      { day: on(0) + ' to ' + on(hold), text: 'Keep the position for ' + hold + ' days' + (iv.days === null ? ' (listing date unknown)' : ', since ' + p.name + ' has run ' + iv.days + ' days with no token on record') + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.ceil(hold / 14) * 5 },
+      { day: on(0) + ' to ' + on(hold), text: 'Keep the position for ' + hold + ' days' + (iv.days === null ? ' (listing date unknown)' : ', since DefiLlama has listed ' + p.name + ' for ' + iv.days + ' days with no token on record') + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.ceil(hold / 14) * 5 },
       { day: on(hold), text: 'Exit by withdrawing to the same wallet and back to ' + asset + '; keep a log of every transaction with dates for taxes and for a later claim', cost: 'about ' + usd(gasTx * 2) + ' of gas', time: '15 minutes', usd: gasTx * 2, min: 15 },
     ];
     // What the plan nets after gas and bridging if the token launches at the low end, the model value or the high end.
