@@ -15,6 +15,7 @@
   const SHRINK = 4;            // pseudo-peers pulling a category's premium toward zero
   const USER_SHARE = 0.10;     // share of launch value assumed to reach depositors, pro rata to TVL
   const HOURLY = 25;           // the farmer's time, in dollars an hour, that a plan must pay for
+  const TBILL = 0.04;          // what the deposit would earn a year in T-bills instead: a cost every plan must also cover
   const SET_ASIDE_CATEGORIES = ['Bridge', 'Canonical Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'CEX'];
   const EXCHANGES = ['Binance', 'Coinbase', 'Bybit', 'Kraken', 'Bitget', 'OKX', 'Bitfinex', 'Gemini'];
   const VERSIONED = /\s(?:[vV]\d+(?:\.\d+)*|\d+\.\d+)$/;   // V2, v3.1 or 2.0; a bare number is a name
@@ -251,8 +252,8 @@
   };
 
   /** A farm plan from the protocol's own record and the model: chain, size, gas, hours and what it pays an hour.
-   *  `o` holds the snapshot day (day 0 of every timeline) and the two assumptions a reader may change in
-   *  the page: the user share and the hourly rate. */
+   *  `o` holds the snapshot day (day 0 of every timeline) and the three assumptions a reader may change in
+   *  the page: the user share, the hourly rate and the T-bill yield. */
   function farmPlan(p, iv, o) {
     const USER_SHARE = o.userShare, HOURLY = o.hourly;
     const fam = family(p.category);
@@ -268,15 +269,16 @@
     const hours = (2 + 5 + 10 + 2 + (split ? 25 : 15) + weeks * 10 + Math.floor(hold / 14) * 5 + 15) / 60;   // the timeline's minutes, step by step
     const per1k = (iv.ifLaunched * USER_SHARE * 1000) / p.tvl_usd;   // if the token launches
     const exp1k = (iv.value * USER_SHARE * 1000) / p.tvl_usd;        // at the implied (odds-weighted) value
-    const breakEven = (cost / exp1k) * 1000;
-    const need = ((HOURLY * hours + cost) / exp1k) * 1000;        // capital that pays HOURLY an hour after gas and bridging
-    const capital = Math.min(25000, Math.max(1000, Math.ceil(need / 250) * 250));   // rounded up, so it covers need
-    const ev = (exp1k * capital) / 1000;
-    const perHour = (ev - cost) / hours;
+    const bill1k = o.tbill * hold / 365 * 1000, edge = exp1k - bill1k;   // per $1,000 held: T-bill interest given up, and what is left
+    const breakEven = edge > 0 ? (cost / edge) * 1000 : Infinity;
+    const need = edge > 0 ? ((HOURLY * hours + cost) / edge) * 1000 : Infinity;   // capital that pays HOURLY an hour after gas, bridging and the T-bill
+    const capital = need === Infinity ? 1000 : Math.min(25000, Math.max(1000, Math.ceil(need / 250) * 250));   // rounded up, so it covers need
+    const ev = (exp1k * capital) / 1000, bill = (bill1k * capital) / 1000;
+    const perHour = (ev - cost - bill) / hours;
     const verdict = need <= 5000 ? 'Farm' : need <= 25000 ? 'Size up' : 'Watch';
-    const why = verdict === 'Watch' ? 'it would take ' + usd(need) + ' to pay $' + HOURLY + ' an hour, so enter only with funds already on ' + chain
+    const why = need === Infinity ? 'its expected ' + usd(exp1k) + ' per $1,000 is under the ' + usd(bill1k) + ' a T-bill pays in ' + hold + ' days, so no deposit pays; enter only with funds already on ' + chain
+      : verdict === 'Watch' ? 'it would take ' + usd(need) + ' to pay $' + HOURLY + ' an hour, so enter only with funds already on ' + chain
       : verdict === 'Size up' ? 'it needs ' + usd(capital) + ', more than the $5,000 a small wallet holds' : 'a ' + usd(capital) + ' deposit is enough, within a small wallet';
-    const boostApr = (exp1k / 10) * (365 / hold);
     // On Bitcoin the asset is BTC, whatever the family's usual stablecoin.
     const [action, weekly, asset, risk] = ACTIONS[fam](p.name, usd(capital), chain).map((t) => (chain === 'Bitcoin' ? t.replace(/USDC/g, 'BTC') : t));
     const route = chain === p.chains[0] || p.chains.length < 2
@@ -290,18 +292,18 @@
     const on = (n) => { const d = new Date(Date.parse(o.asOf + 'T00:00:00Z') + n * DAY); return 'JanFebMarAprMayJunJulAugSepOctNovDec'.substr(d.getUTCMonth() * 3, 3) + ' ' + d.getUTCDate(); };
     // A dated timeline: each step's day, cash besides capital (usd) and minutes (min).
     const steps = [
-      { day: on(0) + ', first', text: 'Check the economics. At ' + usd(iv.value) + ' implied value (' + usd(iv.ifLaunched) + ' if it launches, at ' + Math.round(iv.odds * 100) + '% odds) and a ' + Math.round(USER_SHARE * 1000) / 10 + '% user share, $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches). ' + usd(capital) + ' over ' + Math.round(hours * 60) + ' minutes of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(cost) + ' of gas and bridging. Verdict ' + verdict + ': ' + why, cost: 'nothing; the break-even deposit is ' + usd(breakEven), time: '2 minutes', usd: 0, min: 2 },
+      { day: on(0) + ', first', text: 'Check the economics. At ' + usd(iv.value) + ' implied value (' + usd(iv.ifLaunched) + ' if it launches, at ' + Math.round(iv.odds * 100) + '% odds) and a ' + Math.round(USER_SHARE * 1000) / 10 + '% user share, $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches). ' + usd(capital) + ' over ' + Math.round(hours * 60) + ' minutes of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(cost) + ' of gas and bridging and ' + usd(bill) + ' of T-bill interest given up. Verdict ' + verdict + ': ' + why, cost: breakEven === Infinity ? 'nothing; no deposit breaks even' : 'nothing; the break-even deposit is ' + usd(breakEven), time: '2 minutes', usd: 0, min: 2 },
       { day: on(0), text: 'Open a fresh wallet for ' + p.name + ' and fund it with only this plan: ' + usd(capital) + ' plus about ' + usd(gas) + ' of gas for ' + txs + ' transactions', cost: 'nothing to create', time: '5 minutes', usd: 0, min: 5 },
       { day: on(0), text: route, cost: 'about $' + bridge + ' if bridged (counted here), none via an exchange', time: '10 minutes', usd: bridge, min: 10 },
       { day: on(0) + ', before depositing', text: risk + '. Then, each week, exit early if ' + p.name + "'s TVL falls below " + usd(p.tvl_usd * 0.75) + ' (a quarter under today) or it pauses withdrawals', cost: 'nothing; an early exit costs the last step\'s gas', time: '2 minutes now, then part of the weekly 10 minutes', usd: 0, min: 2 },
       { day: split ? on(0) + ' and ' + on(7) : on(0), text: action + '. ' + entry[0].toUpperCase() + entry.slice(1), cost: usd(capital) + ' deposited and about ' + usd(gasTx * (split ? 4 : 2)) + ' of gas', time: split ? '15 minutes, then 10' : '15 minutes', usd: gasTx * (split ? 4 : 2), min: split ? 25 : 15 },
       { day: on(7) + ' to ' + on(weeks * 7), text: 'Once a week for ' + weeks + ' weeks, ' + weekly + ' so the wallet shows activity in every weekly snapshot', cost: 'about ' + usd(gasTx * weeks) + ' of gas in all', time: '10 minutes a week', usd: gasTx * weeks, min: weeks * 10 },
-      { day: on(0) + ' to ' + on(hold), text: 'Keep the position for ' + hold + ' days, then re-check this board: it gives odds, not a launch date' + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'the capital stays deployed; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.floor(hold / 14) * 5 },
+      { day: on(0) + ' to ' + on(hold), text: 'Keep the position for ' + hold + ' days, then re-check this board: it gives odds, not a launch date' + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'no cash, but ' + usd(bill) + ' of T-bill interest given up; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.floor(hold / 14) * 5 },
       { day: on(hold), text: 'Exit by withdrawing to the same wallet and back to ' + asset + '; keep a log of every transaction with dates for taxes and for a later claim', cost: 'about ' + usd(gasTx * 2) + ' of gas', time: '15 minutes', usd: gasTx * 2, min: 15 },
     ];
-    // What the plan nets after gas and bridging if the token launches, across the band.
-    const scenarios = [iv.low, iv.value, iv.high].map((v) => (per1k * capital * v) / iv.value / 1000 - cost);
-    return { family: fam, chain, gasTx, hold, weeks, txs, gas, hours, per1k, exp1k, boostApr, breakEven, need, capital, ev, perHour, verdict, why, steps, scenarios };
+    // What the plan nets after gas, bridging and the T-bill if the token launches, across the band.
+    const scenarios = [iv.low, iv.value, iv.high].map((v) => (per1k * capital * v) / iv.value / 1000 - cost - bill);
+    return { family: fam, chain, gasTx, hold, weeks, txs, gas, hours, per1k, exp1k, bill1k, bill, breakEven, need, capital, ev, perHour, verdict, why, steps, scenarios };
   }
 
   /** A step as one board.json string (action, cost, time); stepText caps it at 600 characters. */
@@ -313,7 +315,7 @@
 
   /** The whole radar from the snapshot: ranked rows, trading peers, recorded tokens and the set-aside list. */
   function buildRadar(snap, opts) {
-    const o = { userShare: USER_SHARE, hourly: HOURLY, asOf: snap.as_of, ...opts };
+    const o = { userShare: USER_SHARE, hourly: HOURLY, tbill: TBILL, asOf: snap.as_of, ...opts };
     const fit = fitPeers(snap.protocols, snap.as_of);
     const watch = new Set(snap.watchlist);
     const rows = [], trading = [], recorded = [], aside = [];
@@ -329,7 +331,7 @@
     rows.sort((u, v) => v.iv.value - u.iv.value || (u.p.slug < v.p.slug ? -1 : 1));
     rows.forEach((r, i) => { r.rank = i + 1; });
     rankRanges(rows, fit);
-    return { as_of: snap.as_of, source: snap.source, floor: snap.floor_usd, total: snap.protocols.length, watchlist: snap.watchlist.length, fit, rows, trading, recorded, aside, userShare: o.userShare, hourly: o.hourly, defaults: { userShare: USER_SHARE, hourly: HOURLY } };
+    return { as_of: snap.as_of, source: snap.source, floor: snap.floor_usd, total: snap.protocols.length, watchlist: snap.watchlist.length, fit, rows, trading, recorded, aside, userShare: o.userShare, hourly: o.hourly, tbill: o.tbill };
   }
 
   /** FNV-1a over every row's rank, slug, value, rank range and farm steps; the page compares it with main.ts's. */

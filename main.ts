@@ -57,7 +57,8 @@ const rows = radar.rows.map((r: any) => ({
   farm: {
     verdict: r.plan.verdict, chain: r.plan.chain, capital_usd: r.plan.capital, gas_usd: +r.plan.gas.toFixed(2), hours: +r.plan.hours.toFixed(2),
     hold_days: r.plan.hold, expected_per_1k_usd: +r.plan.exp1k.toFixed(2), per_hour_usd: +r.plan.perHour.toFixed(2),
-    capital_for_hourly_rate_usd: Math.round(r.plan.need), break_even_usd: Math.round(r.plan.breakEven),
+    t_bill_given_up_usd: +r.plan.bill.toFixed(2), capital_for_hourly_rate_usd: r.plan.need === Infinity ? null : Math.round(r.plan.need),
+    break_even_usd: r.plan.breakEven === Infinity ? null : Math.round(r.plan.breakEven),
   },
 }));
 

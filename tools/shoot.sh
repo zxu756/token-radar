@@ -16,9 +16,9 @@ shoot() {
     --screenshot="screenshots/$1" "$page$2" >/dev/null 2>&1
 }
 shoot 1-board.png '' 1440
-shoot 2-detail.png '#p=onre' 1440
+shoot 2-detail.png '#p=marginfi-lending' 1440
 shoot 3-filtered.png '#chain=Solana&sort=per1k&dir=desc' 1380
-shoot 4-compare.png '#tab=compare&cmp=onre,veda,polymarket-international,usdd' 860
+shoot 4-compare.png '#tab=compare&cmp=marginfi-lending,noble,veda,polymarket-international' 860
 rm -rf "$profile"
 python3 tools/squeeze.py screenshots/*.png
 MAKEFUN_OUTPUT_DIR=out node main.ts --input "$snapshot"

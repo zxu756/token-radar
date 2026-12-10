@@ -26,7 +26,7 @@
   const scopeOf = (r) => (r.watch ? 'watch' : r.above ? 'offlist' : 'early');
 
   /* State lives in the hash. */
-  const DEFAULTS = { tab: 'board', q: '', cat: '', chain: '', scope: 'all', trend: 'all', verdict: '', sort: 'rank', dir: 'asc', p: '', cmp: '', share: '10', hour: '25' };
+  const DEFAULTS = { tab: 'board', q: '', cat: '', chain: '', scope: 'all', trend: 'all', verdict: '', sort: 'rank', dir: 'asc', p: '', cmp: '', share: '10', hour: '25', tbill: '4' };
   const VERDICTS = ['Farm', 'Size up', 'Watch'];
   let S = read();
   function read() {
@@ -44,9 +44,9 @@
   window.addEventListener('hashchange', () => { const had = S.p; S = read(); render(had); });
   /** Sandbox: share and hourly rate change the plans, never a value or rank. */
   function applyAssumptions() {
-    const share = Math.min(50, Math.max(1, +S.share || 10)) / 100, hourly = Math.min(500, Math.max(1, +S.hour || 25));
-    if (share === R.userShare && hourly === R.hourly) return;
-    R = M.buildRadar(window.SNAPSHOT, { userShare: share, hourly });
+    const share = Math.min(50, Math.max(1, +S.share || 10)) / 100, hourly = Math.min(500, Math.max(1, +S.hour || 25)), tbill = Math.min(20, Math.max(0, +S.tbill)) / 100 || 0;
+    if (share === R.userShare && hourly === R.hourly && tbill === R.tbill) return;
+    R = M.buildRadar(window.SNAPSHOT, { userShare: share, hourly, tbill });
     BY_SLUG = new Map(R.rows.map((r) => [r.p.slug, r]));
   }
   const compared = () => S.cmp.split(',').filter((s) => BY_SLUG.has(s)).slice(0, 4);
@@ -112,7 +112,7 @@
       card('Range honesty', pctOf(H[0].wf) + ' · ' + pctOf(H[1].wf), 'of newer peers inside the printed 50% · 80% bands; 5-fold ' + pctOf(H[0].cv) + ' · ' + pctOf(H[1].cv)) +
       card('Token odds, walk-forward', 'Brier ' + O.best.wf.brier.toFixed(3), 'base rate ' + O.terms[0].wf.brier.toFixed(3) + '; AUC ' + O.best.wf.auc.toFixed(2) + ' walk-forward, ' + O.best.cv.auc.toFixed(2) + ' 5-fold') +
       card('Terms kept', n(kept(F.terms)) + ' of ' + (n(F.terms) - 1) + ' · ' + n(kept(O.terms)) + ' of ' + (n(O.terms) - 1), 'value · odds: each kept only if it lowers both held-out errors; ' + (fail(F.terms) && fail(O.terms) ? 'the placebos fail' : 'a placebo passed')) +
-      card('Farm now', count((r) => r.plan.verdict === 'Farm') + ' of ' + n(R.rows), 'pay $' + R.hourly + ' an hour after gas from $5,000 or less; ' + count((r) => r.plan.verdict === 'Size up') + ' more with up to $25,000') +
+      card('Farm now', count((r) => r.plan.verdict === 'Farm') + ' of ' + n(R.rows), 'pay $' + R.hourly + ' an hour after gas and a ' + R.tbill * 100 + '% T-bill from $5,000 or less; ' + count((r) => r.plan.verdict === 'Size up') + ' more with up to $25,000') +
       card('Watchlist covered', count((r) => r.watch) + ' / ' + R.watchlist, '+' + (n(R.rows) - R.watchlist) + ' more with no token on record, off the list above ' + FLOOR + ' or under it') + '</div>' + strip;
     if (filtered) return h;
     const aside = (re) => R.aside.filter((x) => re.test(x.reason)).length;
@@ -148,7 +148,8 @@
     for (const v of list) m.set(v, (m.get(v) || 0) + 1);
     return [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
   }
-  const verdictChip = (pl) => '<span class="verdict v' + VERDICTS.indexOf(pl.verdict) + '">' + pl.verdict + '</span><div class="psub nw">' + esc(pl.chain) + (S.chain && S.chain !== pl.chain ? ' (plan chain)' : '') + ', ' + (pl.verdict === 'Watch' ? 'needs ' + M.usd(pl.need) : M.usd(pl.capital)) + '</div>';
+  const dep = (v) => (v === Infinity ? 'none, under T-bills' : M.usd(v));
+  const verdictChip = (pl) => '<span class="verdict v' + VERDICTS.indexOf(pl.verdict) + '">' + pl.verdict + '</span><div class="psub nw">' + esc(pl.chain) + (S.chain && S.chain !== pl.chain ? ' (plan chain)' : '') + ', ' + (pl.verdict !== 'Watch' ? M.usd(pl.capital) : pl.need === Infinity ? 'under T-bills' : 'needs ' + M.usd(pl.need)) + '</div>';
   /** The evidence strip: each claim, checked on every load. */
   function evidence(watch) {
     const lens = R.rows.flatMap((r) => r.plan.steps.map((s) => M.stepFull(s).length));
@@ -177,8 +178,8 @@
       '<div class="field">Scope<div class="seg">' + seg('scope', 'all', 'All') + seg('scope', 'watch', 'Watchlist') + seg('scope', 'offlist', 'Off list') + seg('scope', 'early', 'Under ' + FLOOR) + '</div></div></div>';
     const sortName = { rank: 'rank', name: 'name', tvl: 'TVL', change: '7-day change', days: 'days listed with no token', value: 'implied value', odds: 'token odds', launch: 'value if it launches', per1k: 'expected value per $1k held', verdict: 'farm verdict', chain: 'farm chain' }[S.sort] || 'rank';
     h += '<div class="sheet"><div class="caption"><span>Showing <b class="num">' + rows.length + '</b> of ' + R.rows.length + ', by ' + sortName + (S.dir === 'desc' ? ' ↓' : '') + '; ' + VERDICTS.map((v) => '<b class="num">' + rows.filter((r) => r.plan.verdict === v).length + '</b> ' + v).join(', ') +
-      (filtered ? '. <button class="link" data-clear>Clear filters</button>' : '') + '</span><span><label>Users get <input id="share" type="number" min="1" max="50" value="' + esc(S.share) + '">% of launch value</label>; <label>your hour is worth $<input id="hour" type="number" min="1" max="500" value="' + esc(S.hour) + '"></label>' +
-      (S.share !== DEFAULTS.share || S.hour !== DEFAULTS.hour ? ' <span class="down">(changed from board.json)</span>' : '') + '</span><button class="btn" data-csv title="Download the rows on screen as CSV">CSV</button></div><table><thead><tr>' + th('rank', 'Rank') + th('name', 'Protocol') + th('tvl', 'TVL', 'r') + th('change', '7d', 'r') + th('days', 'Listed', 'r hide-s') +
+      (filtered ? '. <button class="link" data-clear>Clear filters</button>' : '') + '</span><span><label>Users get <input id="share" type="number" min="1" max="50" value="' + esc(S.share) + '">% of launch value</label>; <label>T-bills pay <input id="tbill" type="number" min="0" max="20" value="' + esc(S.tbill) + '">%</label>; <label>your hour is worth $<input id="hour" type="number" min="1" max="500" value="' + esc(S.hour) + '"></label>' +
+      (S.share !== DEFAULTS.share || S.hour !== DEFAULTS.hour || S.tbill !== DEFAULTS.tbill ? ' <span class="down">(changed from board.json)</span>' : '') + '</span><button class="btn" data-csv title="Download the rows on screen as CSV">CSV</button></div><table><thead><tr>' + th('rank', 'Rank') + th('name', 'Protocol') + th('tvl', 'TVL', 'r') + th('change', '7d', 'r') + th('days', 'Listed', 'r hide-s') +
       th('odds', 'Odds', 'r hide-s') + th('launch', 'If it launches', 'r hide-s') + th('value', 'Implied value, P25–P75') + th('per1k', 'Per $1k', 'r') + th('verdict', 'Farm verdict') + '</tr></thead><tbody>';
     if (!rows.length) h += '<tr><td colspan="10" class="empty">No protocol matches these filters. <button class="link" data-clear>Clear filters</button> to see all ' + R.rows.length + '.</td></tr>';
     for (const r of rows) {
@@ -232,8 +233,8 @@
       '<tr><td><b>× token odds = implied value</b><div class="psub">logistic fit on ' + and(kept(R.fit.odds.terms)) + '</div><div class="psub">This protocol: ' + (iv.days === null ? 'no listing date (' + R.fit.odds.noDate[0] + ' of ' + R.fit.odds.noDate[1] + ' undated protocols in the fit record a token)' : iv.days + ' days listed') + ', 7-day ' + (p.change_7d === null ? 'n/a' : (p.change_7d >= 0 ? '+' : '') + p.change_7d.toFixed(2) + '%') + '</div></td><td class="r num">×' + iv.odds.toFixed(3) + '</td><td class="r num"><b>' + money(iv.value) + '</b></td></tr></tbody></table>' +
       '<p class="quiet">' + (cat ? cat.n + ' ' + esc(p.category) + ' peers trade, led by ' + cat.peers.slice(0, 2).map((q) => esc(q.name) + ' at ' + q.multiple.toFixed(2) + '× TVL').join(' and ') : 'No ' + esc(p.category || '') + ' protocol trades yet') + (R.fit.keep[2] ? '; their premium is in the value.' : '; a category premium failed the held-out tests, so they are context, not inputs.') + '</p>' +
       '<h3>Farm plan</h3><dl class="facts"><div><dt>Farm on</dt><dd>' + esc(pl.chain) + '</dd></div><div><dt>Capital</dt><dd class="num">' + M.usd(pl.capital) + '</dd></div>' +
-      '<div><dt>Expected per $1,000</dt><dd class="num">' + M.usd(pl.exp1k) + ' (' + pl.boostApr.toFixed(1) + '% annualised)</dd></div></dl>' +
-      '<p>' + verdictChip(pl).split('<div')[0] + ' ' + esc(pl.why[0].toUpperCase() + pl.why.slice(1)) + '. If it launches at ' + [iv.low, iv.value, iv.high].map((v) => money(iv.ifLaunched * v / iv.value)).join(' / ') + ' (the if-launched value and its middle-half band), the plan nets <b class="num">' + pl.scenarios.map((v) => (v < 0 ? '−' : '') + M.usd(Math.abs(v))).join(' / ') + '</b> after gas and bridging.</p>' +
+      '<div><dt>Expected per $1,000</dt><dd class="num">' + M.usd(pl.exp1k) + ' vs ' + M.usd(pl.bill1k) + ' in T-bills</dd></div></dl>' +
+      '<p>' + verdictChip(pl).split('<div')[0] + ' ' + esc(pl.why[0].toUpperCase() + pl.why.slice(1)) + '. If it launches at ' + [iv.low, iv.value, iv.high].map((v) => money(iv.ifLaunched * v / iv.value)).join(' / ') + ' (the if-launched value and its middle-half band), the plan nets <b class="num">' + pl.scenarios.map((v) => (v < 0 ? '−' : '') + M.usd(Math.abs(v))).join(' / ') + '</b> after gas, bridging and the T-bill interest given up.</p>' +
       '<h3>Timeline: ' + pl.hold + ' days from the snapshot day</h3><table class="mini plan"><thead><tr><th>When</th><th>Step</th><th class="r">Cash</th><th class="r">Time</th></tr></thead><tbody>' +
       pl.steps.map((s, i) => '<tr><td class="num">' + esc(s.day) + '</td><td><b>' + (i + 1) + '.</b> ' + esc(s.text) + '.<div class="psub">' + esc(s.cost) + (s.time === s.min + ' minutes' ? '' : '; ' + esc(s.time)) + '</div></td><td class="r num">' + (s.usd ? M.usd(s.usd) : '–') + '</td><td class="r num">' + (s.min ? s.min + ' min' : '–') + '</td></tr>').join('') +
       '<tr><td></td><td><b>Total</b>, with ' + M.usd(pl.capital) + ' deployed for ' + pl.hold + ' days</td><td class="r num"><b>' + M.usd(pl.steps.reduce((t, s) => t + s.usd, 0)) + '</b></td><td class="r num"><b>' + Math.round(pl.hours * 60) + ' min</b></td></tr></tbody></table>';
@@ -247,9 +248,9 @@
       ['Listed, no token', (r) => age(r.iv.days)], ['If it launches', (r) => money(r.iv.ifLaunched)],
       ['Implied value', (r) => '<b>' + money(r.iv.value) + '</b>'], ['P25–P75 band', (r) => money(r.iv.low) + ' to ' + money(r.iv.high)], ['P10–P90 band', (r) => money(r.iv.low80) + ' to ' + money(r.iv.high80)], ['Token odds', (r) => pctOf(r.iv.odds)],
       ['Farm verdict', (r) => verdictChip(r.plan).split('<div')[0]], ['Farm on', (r) => esc(r.plan.chain)], ['Capital', (r) => M.usd(r.plan.capital)], ['Gas', (r) => M.usd(r.plan.gas) + ', ' + r.plan.txs + ' transactions'], ['Your time', (r) => Math.round(r.plan.hours * 60) + ' minutes over ' + r.plan.hold + ' days'],
-      ['Expected per $1,000', (r) => M.usd(r.plan.exp1k)], ['Deposit for $' + R.hourly + ' an hour', (r) => M.usd(r.plan.need)], ['Break-even deposit', (r) => M.usd(r.plan.breakEven)]];
-    const best = list.reduce((b, r) => (r.plan.capital < b.plan.capital || (r.plan.capital === b.plan.capital && r.plan.need < b.plan.need) ? r : b));
-    return '<h1>Comparing ' + list.length + ' protocols</h1><p class="lede">' + esc(best.p.name) + ' needs the smallest deposit for $' + R.hourly + ' an hour: ' + M.usd(best.plan.need) + ', planned as ' + M.usd(best.plan.capital) + '.</p>' +
+      ['Expected per $1,000', (r) => M.usd(r.plan.exp1k)], ['T-bill on $1,000', (r) => M.usd(r.plan.bill1k) + ' at ' + R.tbill * 100 + '% for ' + r.plan.hold + ' days'], ['Deposit for $' + R.hourly + ' an hour', (r) => dep(r.plan.need)], ['Break-even deposit', (r) => dep(r.plan.breakEven)]];
+    const best = list.reduce((b, r) => (r.plan.need < b.plan.need ? r : b));
+    return '<h1>Comparing ' + list.length + ' protocols</h1><p class="lede">' + (best.plan.need === Infinity ? 'None of these pays more than T-bills.' : esc(best.p.name) + ' needs the smallest deposit for $' + R.hourly + ' an hour after gas and the T-bill: ' + M.usd(best.plan.need) + ', planned as ' + M.usd(best.plan.capital) + '.') + '</p>' +
       '<div class="sheet"><table class="cmp"><thead><tr><th></th>' + list.map((r) => '<th>' + esc(r.p.name) + (r.watch ? '<span class="tag w">Watchlist</span>' : r.above ? '<span class="tag o">Off list</span>' : '') + '<div class="psub"><button class="link" data-cmp="' + esc(r.p.slug) + '">Remove</button></div></th>').join('') + '</tr></thead><tbody>' +
       rows.map(([label, f]) => '<tr><th scope="row">' + label + '</th>' + list.map((r) => '<td class="num">' + f(r) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
   }
@@ -295,7 +296,7 @@
     else if (e.key === '/' && $('q')) { e.preventDefault(); $('q').focus(); }
     else if (e.key === 'c' && slug) toggleCmp(slug);
   });
-  document.addEventListener('change', (e) => { if (['cat', 'chain', 'trend', 'verdict', 'share', 'hour'].includes(e.target.id)) set({ [e.target.id]: e.target.value }); });
+  document.addEventListener('change', (e) => { if (['cat', 'chain', 'trend', 'verdict', 'share', 'hour', 'tbill'].includes(e.target.id)) set({ [e.target.id]: e.target.value }); });
   let typing;
   document.addEventListener('input', (e) => {
     if (e.target.id !== 'q') return;
