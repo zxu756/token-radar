@@ -269,11 +269,11 @@
     const bill1k = o.tbill * hold / 365 * 1000, edge = exp1k - bill1k;   // per $1,000 held: T-bill interest given up, and what is left
     const breakEven = edge > 0 ? (cost / edge) * 1000 : Infinity;
     const need = edge > 0 ? ((HOURLY * hours + cost) / edge) * 1000 : Infinity;   // capital that pays HOURLY an hour after gas, bridging and the T-bill
-    const idle = need === Infinity, capital = idle ? 1000 : Math.min(25000, Math.max(1000, Math.ceil(need / 250) * 250));   // rounded up to cover need, within $1,000 to $25,000
+    const idle = need > 25000, capital = need === Infinity ? 1000 : Math.min(25000, Math.max(1000, Math.ceil(need / 250) * 250));   // covers need, $1,000 to $25,000; past it, idle funds only
     const ev = (exp1k * capital) / 1000, bill = (bill1k * capital) / 1000;
     const perHour = (ev - cost - bill) / hours;
     const verdict = need <= 5000 ? 'Farm' : need <= 25000 ? 'Size up' : 'Watch';
-    const why = need === Infinity ? 'its expected ' + usd(exp1k) + ' per $1,000 is under the ' + usd(bill1k) + ' a T-bill pays in ' + hold + ' days, so no deposit pays; enter only with funds already on ' + chain
+    const why = need === Infinity ? 'its expected $' + exp1k.toFixed(2) + ' per $1,000 is under the $' + bill1k.toFixed(2) + ' a T-bill pays in ' + hold + ' days, so no deposit pays; enter only with funds already on ' + chain
       : verdict === 'Watch' ? 'it would take ' + usd(need) + ' to pay $' + HOURLY + ' an hour, so enter only with funds already on ' + chain
       : verdict === 'Size up' ? 'it needs ' + usd(capital) + ', more than the $5,000 a small wallet holds' : 'a ' + usd(capital) + ' deposit is enough, within a small wallet';
     // On Bitcoin the asset is BTC, whatever the family's usual stablecoin.
@@ -289,8 +289,8 @@
     const on = (n) => { const d = new Date(Date.parse(o.asOf + 'T00:00:00Z') + n * DAY); return 'JanFebMarAprMayJunJulAugSepOctNovDec'.substr(d.getUTCMonth() * 3, 3) + ' ' + d.getUTCDate(); };
     // Each step: day, cash besides capital (usd), minutes (min).
     const steps = [
-      { day: on(0) + ', first', text: 'Check the economics. At ' + usd(iv.value) + ' implied value (' + usd(iv.ifLaunched) + ' if it launches, at ' + Math.round(iv.odds * 100) + '% odds) and a ' + Math.round(USER_SHARE * 1000) / 10 + '% user share, $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches). ' + usd(capital) + ' over ' + Math.round(hours * 60) + ' minutes of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(cost) + ' of gas and bridging and ' + usd(bill) + ' of T-bill interest given up. Verdict ' + verdict + ': ' + why, cost: breakEven === Infinity ? 'nothing; no deposit breaks even' : 'nothing; the break-even deposit is ' + usd(breakEven), time: '2 minutes', usd: 0, min: 2 },
-      { day: on(0), text: (idle ? 'Only with funds already idle on ' + chain + ', since no new deposit beats T-bills: open a fresh wallet for ' + p.name + ' and move in at most ' : 'Open a fresh wallet for ' + p.name + ' and fund it with only this plan: ') + usd(capital) + ' plus about ' + usd(gas) + ' of gas for ' + txs + ' transactions', cost: 'nothing to create', time: '5 minutes', usd: 0, min: 5 },
+      { day: on(0) + ', first', text: 'Check the economics. At ' + usd(iv.value) + ' implied value (' + usd(iv.ifLaunched) + ' if it launches, at ' + Math.round(iv.odds * 100) + '% odds) and a ' + Math.round(USER_SHARE * 1000) / 10 + '% user share, $1,000 held is worth $' + exp1k.toFixed(2) + ' expected ($' + per1k.toFixed(2) + ' if it launches). ' + usd(capital) + ' over ' + Math.round(hours * 60) + ' minutes of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(cost) + ' of gas and bridging and ' + usd(bill) + ' of T-bill interest given up. Verdict ' + verdict + ': ' + why, cost: breakEven === Infinity ? 'nothing; no deposit breaks even' : 'nothing; the break-even deposit is ' + usd(breakEven), time: '2 minutes', usd: 0, min: 2 },
+      { day: on(0), text: (idle ? 'Only with funds already idle on ' + chain + ', since ' + (need === Infinity ? 'no new deposit beats T-bills' : 'a new deposit would need ' + usd(need)) + ': open a fresh wallet for ' + p.name + ' and move in at most ' : 'Open a fresh wallet for ' + p.name + ' and fund it with only this plan: ') + usd(capital) + ' plus about ' + usd(gas) + ' of gas for ' + txs + ' transactions', cost: 'nothing to create', time: '5 minutes', usd: 0, min: 5 },
       { day: on(0), text: route, cost: 'about $' + bridge + ' if bridged (counted here), none via an exchange', time: '10 minutes', usd: bridge, min: 10 },
       { day: on(0) + ', before depositing', text: risk + '. Then, each week, exit early if ' + p.name + "'s TVL falls below " + usd(p.tvl_usd * 0.75) + ' (a quarter under today) or it pauses withdrawals', cost: 'nothing; an early exit costs the last step\'s gas', time: '2 minutes now, then part of the weekly 10 minutes', usd: 0, min: 2 },
       { day: split ? on(0) + ' and ' + on(7) : on(0), text: action + '. ' + entry[0].toUpperCase() + entry.slice(1), cost: usd(capital) + ' deposited and about ' + usd(gasTx * (split ? 4 : 2)) + ' of gas', time: split ? '15 minutes, then 10' : '15 minutes', usd: gasTx * (split ? 4 : 2), min: split ? 25 : 15 },
@@ -300,7 +300,7 @@
     ];
     // Net after gas, bridging and T-bill if it launches, across the band.
     const scenarios = [iv.low, iv.value, iv.high].map((v) => (per1k * capital * v) / iv.value / 1000 - cost - bill);
-    return { family: fam, chain, gasTx, hold, weeks, txs, gas, cost, net: ev - cost - bill, hours, per1k, exp1k, bill1k, bill, breakEven, need, capital, ev, perHour, verdict, why, steps, scenarios };
+    return { family: fam, chain, gasTx, hold, weeks, txs, gas, cost, net: ev - cost - bill, hours, per1k, exp1k, bill1k, bill, breakEven, need, idle, capital, ev, perHour, verdict, why, steps, scenarios };
   }
 
   /** A step as one board.json string (action, cost, time); stepText caps it at 600 characters. */

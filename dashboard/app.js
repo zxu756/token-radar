@@ -40,7 +40,6 @@
     location.hash = h.toString();
   }
   window.addEventListener('hashchange', () => { const had = S.p; S = read(); render(had); });
-  /** The three assumptions change plans, never a value or rank. */
   function applyAssumptions() {
     const share = Math.min(50, Math.max(1, +S.share || 10)) / 100, hourly = Math.min(500, Math.max(1, +S.hour || 25)), tbill = Math.min(20, Math.max(0, +S.tbill)) / 100 || 0;
     if (share === R.userShare && hourly === R.hourly && tbill === R.tbill) return;
@@ -93,7 +92,6 @@
     $('tabs').innerHTML = tabs.map(([k, t]) => '<button role="tab" data-tab="' + k + '" aria-selected="' + (S.tab === k) + '">' + t + '</button>').join('');
   }
 
-  /* The evidence above the board. */
   const x1 = (v) => '×' + v.toFixed(2);
   const pctOf = (v) => Math.round(v * 100) + '%';
   const kept = (terms) => terms.filter((t) => t.kept).map((t) => t.name);
@@ -125,7 +123,7 @@
       court('Value model · terms added in order', 'Median miss of the value if launched, held out', ['Term', '5-fold', 'Walk-fwd', ''], F.terms.map((t) => tr([name(t), td(x1(t.cv)), td(x1(t.wf)), verdict(t)])).join(''),
         'Fitted on the ' + F.n + ' trading peers with TVL, exchanges left out: ' + curve() + '. A term stays only if it lowers both misses' + (n(F.terms.filter((t) => t.kept === false && t.cv < F.best.cv)) ? '; ' + and(F.terms.filter((t) => t.kept === false && t.cv < F.best.cv).map((t) => t.name)) + ' lower the 5-fold one alone, so one test is not enough.' : '.')) +
       court('Token odds · terms added in order', 'Brier score, lower is better (AUC)', ['Term', '5-fold', 'Walk-fwd', ''], O.terms.map((t) => tr([name(t), td(t.cv.brier.toFixed(3) + ' (' + t.cv.auc.toFixed(2) + ')'), td(t.wf.brier.toFixed(3) + ' (' + t.wf.auc.toFixed(2) + ')'), verdict(t)])).join(''),
-        O.n + ' protocols that could rank or already record a token (' + O.withToken + ' do), leaving out ' + O.family + ' whose sibling (same first word) records one: a family token is not their own. The brief\'s three signals go first. Walk-forward fits the undated and older 60%, then scores the ' + O.neu + ' newer.') +
+        O.n + ' protocols that could rank or already record a token (' + O.withToken + ' do), leaving out ' + O.family + ' whose sibling (same first word, two after “The”) records one: a family token is not their own. The brief\'s three signals go first. Walk-forward fits the undated and older 60%, then scores the ' + O.neu + ' newer.') +
       court('Range honesty', 'Do the printed bands hold what they say?', ['Band', 'Stated', '5-fold', 'Walk-fwd'], [['P25–P75', '50%'], ['P10–P90', '80%']].map(([b, s], i) => tr(['<td>' + b + '</td>', td(s), td(pctOf(H[i].cv)), td(pctOf(H[i].wf))])).join('') +
         tr(['<td>Rank range</td>', '<td class="r" colspan="3">the middle 90 of 100 bootstrap refits of both fits</td>']),
         'Each band is checked on peers it was built without. On newer peers the 80% band holds ' + pctOf(H[1].wf) + (H[1].wf < 0.72 ? ', fewer than stated, so read each value with its whole range.' : ', close to what it states.')) + '</div>';
@@ -143,9 +141,8 @@
     return [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
   }
   const dep = (v) => (v === Infinity ? 'none: below T-bill yield' : M.usd(v)), tb = () => +(R.tbill * 100).toFixed(2) + '%';
-  const cap = (pl) => M.usd(pl.capital) + (pl.need === Infinity ? ' at most, idle funds only' : pl.need > pl.capital ? ', short of the ' + M.usd(pl.need) + ' needed' : '');
+  const cap = (pl) => M.usd(pl.capital) + (pl.idle ? ' at most, idle funds only' : '');
   const verdictChip = (pl) => '<span class="verdict v' + VERDICTS.indexOf(pl.verdict) + '">' + pl.verdict + '</span><div class="psub nw">' + esc(pl.chain) + (S.chain && S.chain !== pl.chain ? ' (plan chain)' : '') + ', ' + (pl.verdict !== 'Watch' ? M.usd(pl.capital) + ' in, ' + M.usd(pl.net) + ' expected net' : pl.need === Infinity ? 'below T-bill yield' : 'needs ' + M.usd(pl.need)) + '</div>';
-  /** The evidence strip: each claim, checked on every load. */
   function evidence(watch) {
     const lens = R.rows.flatMap((r) => r.plan.steps.map((s) => M.stepFull(s).length));
     const gate = R.rows.length >= 100 && watch === R.watchlist && R.rows.every((r, i) => r.rank === i + 1 && (!i || r.iv.value <= R.rows[i - 1].iv.value)) && Math.min(...lens) >= 20 && Math.max(...lens) <= 600 &&
@@ -226,14 +223,13 @@
       '<tr><td><b>× token odds = implied value</b><div class="psub">logistic fit on ' + and(kept(R.fit.odds.terms)) + '</div><div class="psub">This protocol: ' + (iv.days === null ? 'no listing date (' + R.fit.odds.noDate[0] + ' of ' + R.fit.odds.noDate[1] + ' undated protocols in the fit record a token)' : iv.days + ' days listed') + ', 7-day ' + (p.change_7d === null ? 'n/a' : (p.change_7d >= 0 ? '+' : '−') + Math.abs(p.change_7d).toFixed(2) + '%') + (iv.sibling.length ? '; ' + esc(iv.sibling[0]) + ' records a token, so its launch may be that family token, not its own' : '') + '</div></td><td class="r num">×' + iv.odds.toFixed(3) + '</td><td class="r num"><b>' + money(iv.value) + '</b></td></tr></tbody></table>' +
       '<p class="quiet">' + (cat ? cat.n + ' ' + esc(p.category) + ' peers trade; the largest by TVL are ' + cat.peers.slice(0, 2).map((q) => '“' + esc(q.name) + '” at ' + q.multiple.toFixed(2) + '× TVL').join(' and ') : 'No ' + esc(p.category || '') + ' protocol trades yet') + (R.fit.keep[2] ? '; their premium is in the value.' : '; a category premium failed the held-out tests, so they are context, not inputs.') + '</p>' +
       '<h3>Farm plan</h3><dl class="facts"><div><dt>Farm on</dt><dd>' + esc(pl.chain) + '</dd></div><div><dt>Capital</dt><dd class="num">' + cap(pl) + '</dd></div>' +
-      '<div><dt>Expected per $1,000</dt><dd class="num">' + M.usd(pl.exp1k) + ' vs ' + M.usd(pl.bill1k) + ' in T-bills</dd></div></dl>' +
+      '<div><dt>Expected per $1,000</dt><dd class="num">$' + pl.exp1k.toFixed(2) + ' vs $' + pl.bill1k.toFixed(2) + ' in T-bills</dd></div></dl>' +
       '<p>' + verdictChip(pl).split('<div')[0] + ' ' + esc(pl.why[0].toUpperCase() + pl.why.slice(1)) + '. If it launches at ' + [iv.low, iv.value, iv.high].map((v) => money(iv.ifLaunched * v / iv.value)).join(' / ') + ' (the if-launched value and its middle-half band), the plan nets <b class="num">' + pl.scenarios.map((v) => (v < 0 ? '−' : '') + M.usd(Math.abs(v))).join(' / ') + '</b> after gas, bridging and the T-bill interest given up.</p>' +
       '<h3>Timeline: ' + pl.hold + ' days from the snapshot day</h3><table class="mini plan"><thead><tr><th>When</th><th>Step</th><th class="r">Cash</th><th class="r">Time</th></tr></thead><tbody>' +
       pl.steps.map((s, i) => '<tr><td class="num">' + esc(s.day) + '</td><td><b>' + (i + 1) + '.</b> ' + esc(s.text) + '.<div class="psub">' + esc(s.cost) + (s.time === s.min + ' minutes' ? '' : '; ' + esc(s.time)) + '</div></td><td class="r num">' + (s.usd ? M.usd(s.usd) : '–') + '</td><td class="r num">' + (s.min ? s.min + ' min' : '–') + '</td></tr>').join('') +
-      '<tr><td></td><td><b>Total</b>, with ' + M.usd(pl.capital) + ' deployed for ' + pl.hold + ' days</td><td class="r num"><b>' + M.usd(pl.steps.reduce((t, s) => t + s.usd, 0)) + '</b></td><td class="r num"><b>' + Math.round(pl.hours * 60) + ' min</b></td></tr></tbody></table>';
+      '<tr><td></td><td><b>Total</b>, with ' + M.usd(pl.capital) + ' deployed for ' + pl.hold + ' days, and ' + M.usd(pl.bill) + ' of T-bill interest forgone</td><td class="r num"><b>' + M.usd(pl.steps.reduce((t, s) => t + s.usd, 0)) + '</b></td><td class="r num"><b>' + Math.round(pl.hours * 60) + ' min</b></td></tr></tbody></table>';
   }
 
-  /** Up to four protocols side by side. */
   function renderCompare() {
     const list = compared().map((s) => BY_SLUG.get(s));
     if (!list.length) return '<h1>Compare protocols</h1><p class="lede">Open a protocol on the board and choose Add to compare. Up to four sit side by side here.</p>';
@@ -241,7 +237,7 @@
       ['Listed, no token', (r) => age(r.iv.days)], ['If it launches', (r) => money(r.iv.ifLaunched)],
       ['Implied value', (r) => '<b>' + money(r.iv.value) + '</b>'], ['P25–P75 band', (r) => money(r.iv.low) + ' to ' + money(r.iv.high)], ['P10–P90 band', (r) => money(r.iv.low80) + ' to ' + money(r.iv.high80)], ['Token odds', (r) => pctOf(r.iv.odds)],
       ['Farm verdict', (r) => verdictChip(r.plan).split('<div')[0]], ['Farm on', (r) => esc(r.plan.chain)], ['Capital', (r) => cap(r.plan)], ['Gas', (r) => M.usd(r.plan.gas) + ', ' + r.plan.txs + ' transactions'], ['Your time', (r) => Math.round(r.plan.hours * 60) + ' minutes over ' + r.plan.hold + ' days'],
-      ['Expected per $1,000', (r) => M.usd(r.plan.exp1k)], ['T-bill on $1,000', (r) => M.usd(r.plan.bill1k) + ' at ' + tb() + ' for ' + r.plan.hold + ' days'], ['Deposit for $' + R.hourly + ' an hour', (r) => dep(r.plan.need)], ['Break-even deposit', (r) => dep(r.plan.breakEven)]];
+      ['Expected per $1,000', (r) => '$' + r.plan.exp1k.toFixed(2)], ['T-bill on $1,000', (r) => M.usd(r.plan.bill1k) + ' at ' + tb() + ' for ' + r.plan.hold + ' days'], ['Deposit for $' + R.hourly + ' an hour', (r) => dep(r.plan.need)], ['Break-even deposit', (r) => dep(r.plan.breakEven)]];
     const best = list.reduce((b, r) => (r.plan.need < b.plan.need ? r : b));
     return '<h1>Comparing ' + list.length + ' protocols</h1><p class="lede">' + (best.plan.need === Infinity ? 'None of these pays more than T-bills.' : esc(best.p.name) + ' needs the smallest deposit for $' + R.hourly + ' an hour after gas and the T-bill: ' + M.usd(best.plan.need) + ', planned as ' + M.usd(best.plan.capital) + '.') + '</p>' +
       '<div class="sheet"><table class="cmp"><thead><tr><th></th>' + list.map((r) => '<th>' + esc(r.p.name) + (r.watch ? '<span class="tag w">Watchlist</span>' : r.above ? '<span class="tag o">Off list</span>' : '') + '<div class="psub"><button class="link" data-cmp="' + esc(r.p.slug) + '">Remove</button></div></th>').join('') + '</tr></thead><tbody>' +
@@ -279,7 +275,6 @@
     else if ('close' in t.dataset) set({ p: '' });
     else if (t.dataset.slug) { lastRow = t.dataset.slug; set({ p: t.dataset.slug }); }
   });
-  /** Keys: / search, Enter opens, c compares, Esc closes. */
   document.addEventListener('keydown', (e) => {
     const slug = S.p || (e.target.dataset && e.target.dataset.slug);
     if (e.key === 'Escape' && S.p) set({ p: '' });
