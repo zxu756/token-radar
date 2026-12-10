@@ -192,7 +192,8 @@
       if (kept) { keep = k; best = t; }
     });
     const y = U.map(lab), cx = { cats: catRates(U, y), sib }, X = U.map((p) => oddsRow(p, days(p), keep, cx)), w = y.filter(Boolean).length;
-    return { beta: logistic(X, y), keep, cx, terms, best, X, y, n: U.length, withToken: w, neu: neu.length, noDate: [U.filter((p) => !p.listed_at && lab(p)).length, U.filter((p) => !p.listed_at).length] };
+    // A ranked protocol is scored without its sibling: a family's token is not a new launch.
+    return { beta: logistic(X, y), keep, cx, rank: { cats: cx.cats, sib: () => [] }, terms, best, X, y, n: U.length, withToken: w, neu: neu.length, noDate: [U.filter((p) => !p.listed_at && lab(p)).length, U.filter((p) => !p.listed_at).length] };
   }
   /** Category token rates as log-odds, shrunk by two pseudo-protocols. */
   function catRates(rows, ys) {
@@ -211,7 +212,7 @@
     for (let d = 0; d < 100; d++) {
       const m = fitValue(draw(fit.n).map((i) => fit.peers[i]), fit.keep, fit.asOf);
       const pick = draw(O.X.length), beta = logistic(pick.map((i) => O.X[i]), pick.map((i) => O.y[i]));
-      rows.map((r, i) => ({ i, v: lnCap(m, r.p, fit.asOf) + Math.log(sigmoid(dot(oddsRow(r.p, r.iv.days, O.keep, O.cx), beta))) }))
+      rows.map((r, i) => ({ i, v: lnCap(m, r.p, fit.asOf) + Math.log(sigmoid(dot(oddsRow(r.p, r.iv.days, O.keep, O.rank), beta))) }))
         .sort((u, v) => v.v - u.v || u.i - v.i).forEach((x, k) => ranks[x.i].push(k + 1));
     }
     rows.forEach((r, i) => { const s = ranks[i].sort((u, v) => u - v); r.rankLow = s[5]; r.rankHigh = s[94]; });   // draws 6 to 95 of 100 sorted: 90 of them
@@ -220,7 +221,7 @@
   /** Implied value = if launched x odds; `base` and `parts` rebuild it factor by factor. */
   function impliedValue(p, fit, asOf) {
     const days = ageDays(asOf, p.listed_at), m = fit.value, x = vCols(p, asOf, m.keep), cat = m.byCat[p.category];
-    const ifLaunched = Math.exp(lnCap(m, p, asOf)), odds = sigmoid(dot(oddsRow(p, days, fit.odds.keep, fit.odds.cx), fit.odds.beta));
+    const ifLaunched = Math.exp(lnCap(m, p, asOf)), odds = sigmoid(dot(oddsRow(p, days, fit.odds.keep, fit.odds.rank), fit.odds.beta));
     const value = Math.max(1, Math.round(ifLaunched * odds)), band = fit.q.map((q) => Math.round(value * Math.exp(q)));
     const names = VALUE_TERMS.filter((_, k) => k !== 2 && m.keep[k]), parts = [];
     for (let j = m.keep[0] ? 2 : 1; j < x.length; j++) parts.push({ name: names[j - 1], f: Math.exp(m.b[j] * x[j]) });
