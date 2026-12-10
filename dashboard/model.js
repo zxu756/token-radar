@@ -138,9 +138,9 @@
   }
 
   /** Odds terms in order: the brief's three signals, then extras. Age flags an unknown listing day. */
-  const ODDS_TERMS = ['TVL', '7-day growth', 'no-token age', 'sibling token', 'category', 'chain count', 'placebo noise'];
+  const ODDS_TERMS = ['TVL', '7-day growth', 'no-token age', 'category', 'chain count', 'placebo noise'];
   const stem = (name) => name.toLowerCase().split(/[\s.-]+/)[0];
-  const oddsRow = (p, days, keep, cx) => { const c = { TVL: [Math.log(p.tvl_usd)], '7-day growth': [growth(p)], 'no-token age': [(days ?? 365) / 365, days === null ? 1 : 0], 'sibling token': [cx.sib(p).length ? 1 : 0],
+  const oddsRow = (p, days, keep, cx) => { const c = { TVL: [Math.log(p.tvl_usd)], '7-day growth': [growth(p)], 'no-token age': [(days ?? 365) / 365, days === null ? 1 : 0],
     category: [cx.cats[p.category] ?? cx.cats._], 'chain count': [Math.log(Math.max(1, p.chains.length))], 'placebo noise': [noise(p.slug)] }; return [1, ...ODDS_TERMS.flatMap((t, k) => (keep[k] ? c[t] : []))]; };
   const sigmoid = (z) => 1 / (1 + Math.exp(-z));
   const dot = (u, v) => u.reduce((s, x, i) => s + x * v[i], 0);
@@ -165,20 +165,20 @@
     scores.forEach((s, i) => { if (!labels[i]) return; scores.forEach((t, j) => { if (labels[j]) return; pairs++; hit += s > t ? 1 : s === t ? 0.5 : 0; }); });
     return pairs ? hit / pairs : 0.5;
   }
-  /** On every protocol the set-aside rule admits; a term must lower the Brier score in both tests. */
+  /** On the protocols the set-aside rule admits that have no sibling token (another protocol whose name starts with the
+   *  same word records one: a family token is not a launch of its own). A term must lower the Brier score in both tests. */
   function fitOdds(protocols, asOf) {
-    const U = protocols.filter((p) => p.tvl_usd > 0 && setAsideReason(p) === null);
     const lab = (p) => (tokenStatus(p) === 'none' ? 0 : 1), days = (p) => ageDays(asOf, p.listed_at), fam = {};
-    // Sibling token: another protocol whose name starts with the same word records one.
     for (const q of protocols) if (lab(q)) (fam[stem(q.name)] = fam[stem(q.name)] || []).push(q);
     const sib = (p) => (fam[stem(p.name)] || []).filter((q) => q.slug !== p.slug).map((q) => q.name);
+    const A = protocols.filter((p) => p.tvl_usd > 0 && setAsideReason(p) === null), U = A.filter((p) => !sib(p).length);
     // Scores `rows` with a fit on `train` (category rates from it only).
     const score = (train, rows, keep) => {
-      const ty = train.map(lab), cx = { cats: catRates(train, ty), sib }, b = logistic(train.map((p) => oddsRow(p, days(p), keep, cx)), ty);
+      const ty = train.map(lab), cx = { cats: catRates(train, ty) }, b = logistic(train.map((p) => oddsRow(p, days(p), keep, cx)), ty);
       return rows.map((p) => sigmoid(dot(oddsRow(p, days(p), keep, cx), b)));
     };
     const grade = (s, rows) => ({ brier: s.reduce((t, v, i) => t + (v - lab(rows[i])) ** 2, 0) / s.length, auc: auc(s, rows.map(lab)) });
-    const [old, neu] = split(U), past = U.filter((p) => !p.listed_at).concat(old);   // undated protocols count as older
+    const [old, neu] = split(U), past = U.filter((p) => !p.listed_at).concat(old);   // the undated count as older
     const test = (keep) => {
       const s = [];
       for (let k = 0; k < 5; k++) score(U.filter((_, i) => i % 5 !== k), U.filter((_, i) => i % 5 === k), keep).forEach((v, j) => { s[k + 5 * j] = v; });
@@ -191,9 +191,8 @@
       terms.push({ name, ...t, kept });
       if (kept) { keep = k; best = t; }
     });
-    const y = U.map(lab), cx = { cats: catRates(U, y), sib }, X = U.map((p) => oddsRow(p, days(p), keep, cx)), w = y.filter(Boolean).length;
-    // A ranked protocol is scored without its sibling: a family's token is not a new launch.
-    return { beta: logistic(X, y), keep, cx, rank: { cats: cx.cats, sib: () => [] }, terms, best, X, y, n: U.length, withToken: w, neu: neu.length, noDate: [U.filter((p) => !p.listed_at && lab(p)).length, U.filter((p) => !p.listed_at).length] };
+    const y = U.map(lab), cx = { cats: catRates(U, y) }, X = U.map((p) => oddsRow(p, days(p), keep, cx)), w = y.filter(Boolean).length;
+    return { beta: logistic(X, y), keep, cx, sib, family: A.length - U.length, terms, best, X, y, n: U.length, withToken: w, neu: neu.length, noDate: [U.filter((p) => !p.listed_at && lab(p)).length, U.filter((p) => !p.listed_at).length] };
   }
   /** Category token rates as log-odds, shrunk by two pseudo-protocols. */
   function catRates(rows, ys) {
@@ -212,7 +211,7 @@
     for (let d = 0; d < 100; d++) {
       const m = fitValue(draw(fit.n).map((i) => fit.peers[i]), fit.keep, fit.asOf);
       const pick = draw(O.X.length), beta = logistic(pick.map((i) => O.X[i]), pick.map((i) => O.y[i]));
-      rows.map((r, i) => ({ i, v: lnCap(m, r.p, fit.asOf) + Math.log(sigmoid(dot(oddsRow(r.p, r.iv.days, O.keep, O.rank), beta))) }))
+      rows.map((r, i) => ({ i, v: lnCap(m, r.p, fit.asOf) + Math.log(sigmoid(dot(oddsRow(r.p, r.iv.days, O.keep, O.cx), beta))) }))
         .sort((u, v) => v.v - u.v || u.i - v.i).forEach((x, k) => ranks[x.i].push(k + 1));
     }
     rows.forEach((r, i) => { const s = ranks[i].sort((u, v) => u - v); r.rankLow = s[5]; r.rankHigh = s[94]; });   // draws 6 to 95 of 100 sorted: 90 of them
@@ -221,12 +220,12 @@
   /** Implied value = if launched x odds; `base` and `parts` rebuild it factor by factor. */
   function impliedValue(p, fit, asOf) {
     const days = ageDays(asOf, p.listed_at), m = fit.value, x = vCols(p, asOf, m.keep), cat = m.byCat[p.category];
-    const ifLaunched = Math.exp(lnCap(m, p, asOf)), odds = sigmoid(dot(oddsRow(p, days, fit.odds.keep, fit.odds.rank), fit.odds.beta));
+    const ifLaunched = Math.exp(lnCap(m, p, asOf)), odds = sigmoid(dot(oddsRow(p, days, fit.odds.keep, fit.odds.cx), fit.odds.beta));
     const value = Math.max(1, Math.round(ifLaunched * odds)), band = fit.q.map((q) => Math.round(value * Math.exp(q)));
     const names = VALUE_TERMS.filter((_, k) => k !== 2 && m.keep[k]), parts = [];
     for (let j = m.keep[0] ? 2 : 1; j < x.length; j++) parts.push({ name: names[j - 1], f: Math.exp(m.b[j] * x[j]) });
     if (m.keep[2]) parts.push({ name: 'category', f: Math.exp(cat ? cat.premium : 0) });
-    return { days, ifLaunched, odds, value, low80: band[0], low: band[1], high: band[2], high80: band[3], sibling: fit.odds.cx.sib(p), base: Math.exp(m.b[0] + (m.keep[0] ? m.b[1] * x[1] : Math.log(p.tvl_usd))), parts, peers: cat ? cat.n : 0 };
+    return { days, ifLaunched, odds, value, low80: band[0], low: band[1], high: band[2], high80: band[3], sibling: fit.odds.sib(p), base: Math.exp(m.b[0] + (m.keep[0] ? m.b[1] * x[1] : Math.log(p.tvl_usd))), parts, peers: cat ? cat.n : 0 };
   }
 
   /** The cheapest of the first three chains, in DefiLlama's order. */
