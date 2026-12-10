@@ -112,7 +112,7 @@
     if (filtered) return h;
     const aside = (re) => R.aside.filter((x) => re.test(x.reason)).length;
     const parts = [['Ranked: watchlist', count((r) => r.watch), '#a3245e'], ['Ranked: off list, over ' + FLOOR, count((r) => scopeOf(r) === 'offlist'), '#d76c9e'], ['Ranked: early, under ' + FLOOR, count((r) => scopeOf(r) === 'early'), '#efb2cd'],
-      ['Token trades: the priced peers', n(R.trading), '#1f5fa8'], ['Token recorded, no market cap', n(R.recorded), '#8fb0d4'], ['Set aside: exchanges', aside(/Exchange/), '#5a6672'], ['Set aside: bridged or staked', aside(/staked/i), '#98a3ad'], ['Set aside: versioned', aside(/Versioned/), '#c9d0d6']];
+      ['Token trades (' + F.n + ' fit the curve)', n(R.trading), '#1f5fa8'], ['Token recorded, no market cap', n(R.recorded), '#8fb0d4'], ['Set aside: exchanges', aside(/Exchange/), '#5a6672'], ['Set aside: bridged or staked', aside(/staked/i), '#98a3ad'], ['Set aside: versioned', aside(/Versioned/), '#c9d0d6']];
     const big = R.aside.slice().sort((a, b) => b.p.tvl_usd - a.p.tvl_usd).slice(0, 5).map((x) => esc(x.p.name) + ' (' + money(x.p.tvl_usd) + ')');
     h += '<div class="acct"><section class="panel"><h2>Every one of ' + R.total + ' protocols, in exactly one group</h2><div class="ledger">' + parts.map((p) => '<span style="width:' + (100 * p[1] / R.total).toFixed(2) + '%;background:' + p[2] + '"></span>').join('') + '</div>' +
       '<dl class="keys">' + parts.map((p) => '<dt><i style="background:' + p[2] + '"></i>' + p[0] + '</dt><dd class="num">' + p[1] + '</dd>').join('') + '</dl></section>' +
@@ -144,7 +144,7 @@
   }
   const dep = (v) => (v === Infinity ? 'none: below T-bill yield' : M.usd(v)), tb = () => +(R.tbill * 100).toFixed(2) + '%';
   const cap = (pl) => M.usd(pl.capital) + (pl.need === Infinity ? ' at most, idle funds only' : pl.need > pl.capital ? ', short of the ' + M.usd(pl.need) + ' needed' : '');
-  const verdictChip = (pl) => '<span class="verdict v' + VERDICTS.indexOf(pl.verdict) + '">' + pl.verdict + '</span><div class="psub nw">' + esc(pl.chain) + (S.chain && S.chain !== pl.chain ? ' (plan chain)' : '') + ', ' + (pl.verdict !== 'Watch' ? M.usd(pl.capital) + ' nets ' + M.usd(pl.net) : pl.need === Infinity ? 'below T-bill yield' : 'needs ' + M.usd(pl.need)) + '</div>';
+  const verdictChip = (pl) => '<span class="verdict v' + VERDICTS.indexOf(pl.verdict) + '">' + pl.verdict + '</span><div class="psub nw">' + esc(pl.chain) + (S.chain && S.chain !== pl.chain ? ' (plan chain)' : '') + ', ' + (pl.verdict !== 'Watch' ? M.usd(pl.capital) + ' in, ' + M.usd(pl.net) + ' expected net' : pl.need === Infinity ? 'below T-bill yield' : 'needs ' + M.usd(pl.need)) + '</div>';
   /** The evidence strip: each claim, checked on every load. */
   function evidence(watch) {
     const lens = R.rows.flatMap((r) => r.plan.steps.map((s) => M.stepFull(s).length));
