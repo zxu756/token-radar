@@ -17,7 +17,7 @@ shoot() {
 }
 shoot 1-board.png '' 1440
 shoot 2-detail.png '#p=marginfi-lending' 1440
-shoot 3-filtered.png '#chain=Solana&sort=per1k&dir=desc' 1380
+shoot 3-filtered.png '#chain=Solana&sort=per1k&dir=desc' 1354
 shoot 4-compare.png '#tab=compare&cmp=marginfi-lending,noble,veda,polymarket-international' 860
 rm -rf "$profile"
 python3 tools/squeeze.py screenshots/*.png

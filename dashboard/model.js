@@ -272,7 +272,7 @@
     const bill1k = o.tbill * hold / 365 * 1000, edge = exp1k - bill1k;   // per $1,000 held: T-bill interest given up, and what is left
     const breakEven = edge > 0 ? (cost / edge) * 1000 : Infinity;
     const need = edge > 0 ? ((HOURLY * hours + cost) / edge) * 1000 : Infinity;   // capital that pays HOURLY an hour after gas, bridging and the T-bill
-    const capital = need === Infinity ? 1000 : Math.min(25000, Math.max(1000, Math.ceil(need / 250) * 250));   // rounded up, so it covers need
+    const idle = need === Infinity, capital = idle ? 1000 : Math.min(25000, Math.max(1000, Math.ceil(need / 250) * 250));   // rounded up to cover need, within $1,000 to $25,000
     const ev = (exp1k * capital) / 1000, bill = (bill1k * capital) / 1000;
     const perHour = (ev - cost - bill) / hours;
     const verdict = need <= 5000 ? 'Farm' : need <= 25000 ? 'Size up' : 'Watch';
@@ -293,12 +293,12 @@
     // A dated timeline: each step's day, cash besides capital (usd) and minutes (min).
     const steps = [
       { day: on(0) + ', first', text: 'Check the economics. At ' + usd(iv.value) + ' implied value (' + usd(iv.ifLaunched) + ' if it launches, at ' + Math.round(iv.odds * 100) + '% odds) and a ' + Math.round(USER_SHARE * 1000) / 10 + '% user share, $1,000 held is worth ' + usd(exp1k) + ' expected (' + usd(per1k) + ' if it launches). ' + usd(capital) + ' over ' + Math.round(hours * 60) + ' minutes of work earns about ' + usd(ev) + ', ' + usd(Math.max(0, perHour)) + ' an hour after ' + usd(cost) + ' of gas and bridging and ' + usd(bill) + ' of T-bill interest given up. Verdict ' + verdict + ': ' + why, cost: breakEven === Infinity ? 'nothing; no deposit breaks even' : 'nothing; the break-even deposit is ' + usd(breakEven), time: '2 minutes', usd: 0, min: 2 },
-      { day: on(0), text: 'Open a fresh wallet for ' + p.name + ' and fund it with only this plan: ' + usd(capital) + ' plus about ' + usd(gas) + ' of gas for ' + txs + ' transactions', cost: 'nothing to create', time: '5 minutes', usd: 0, min: 5 },
+      { day: on(0), text: (idle ? 'Only with funds already idle on ' + chain + ', since no new deposit beats T-bills: open a fresh wallet for ' + p.name + ' and move in at most ' : 'Open a fresh wallet for ' + p.name + ' and fund it with only this plan: ') + usd(capital) + ' plus about ' + usd(gas) + ' of gas for ' + txs + ' transactions', cost: 'nothing to create', time: '5 minutes', usd: 0, min: 5 },
       { day: on(0), text: route, cost: 'about $' + bridge + ' if bridged (counted here), none via an exchange', time: '10 minutes', usd: bridge, min: 10 },
       { day: on(0) + ', before depositing', text: risk + '. Then, each week, exit early if ' + p.name + "'s TVL falls below " + usd(p.tvl_usd * 0.75) + ' (a quarter under today) or it pauses withdrawals', cost: 'nothing; an early exit costs the last step\'s gas', time: '2 minutes now, then part of the weekly 10 minutes', usd: 0, min: 2 },
       { day: split ? on(0) + ' and ' + on(7) : on(0), text: action + '. ' + entry[0].toUpperCase() + entry.slice(1), cost: usd(capital) + ' deposited and about ' + usd(gasTx * (split ? 4 : 2)) + ' of gas', time: split ? '15 minutes, then 10' : '15 minutes', usd: gasTx * (split ? 4 : 2), min: split ? 25 : 15 },
       { day: on(7) + ' to ' + on(weeks * 7), text: 'Once a week for ' + weeks + ' weeks, ' + weekly + ' so the wallet shows activity in every weekly snapshot', cost: 'about ' + usd(gasTx * weeks) + ' of gas in all', time: '10 minutes a week', usd: gasTx * weeks, min: weeks * 10 },
-      { day: on(0) + ' to ' + on(hold), text: 'Keep the position for ' + hold + ' days, then re-check this board: it gives odds, not a launch date' + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'no cash, but ' + usd(bill) + ' of T-bill interest given up; never pay a fee to claim', time: '5 minutes a fortnight', usd: 0, min: Math.floor(hold / 14) * 5 },
+      { day: on(0) + ' to ' + on(hold), text: 'Keep the position for ' + hold + ' days, then re-check this board: it gives odds, not a launch date' + '; every two weeks note the points or rewards balance on its own site, and claim only from links it publishes', cost: 'no cash; ' + usd(bill) + ' of T-bill interest given up; never pay to claim', time: '5 minutes a fortnight', usd: 0, min: Math.floor(hold / 14) * 5 },
       { day: on(hold), text: 'Exit by withdrawing to the same wallet and back to ' + asset + '; keep a log of every transaction with dates for taxes and for a later claim', cost: 'about ' + usd(gasTx * 2) + ' of gas', time: '15 minutes', usd: gasTx * 2, min: 15 },
     ];
     // What the plan nets after gas, bridging and the T-bill if the token launches, across the band.

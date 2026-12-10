@@ -42,7 +42,7 @@
     location.hash = h.toString();
   }
   window.addEventListener('hashchange', () => { const had = S.p; S = read(); render(had); });
-  /** Sandbox: share and hourly rate change the plans, never a value or rank. */
+  /** Sandbox: the user share, T-bill yield and hourly rate change the plans, never a value or rank. */
   function applyAssumptions() {
     const share = Math.min(50, Math.max(1, +S.share || 10)) / 100, hourly = Math.min(500, Math.max(1, +S.hour || 25)), tbill = Math.min(20, Math.max(0, +S.tbill)) / 100 || 0;
     if (share === R.userShare && hourly === R.hourly && tbill === R.tbill) return;
@@ -110,9 +110,9 @@
     let h = '<div class="kpis">' +
       card('Out-of-sample miss', x1(F.best.wf), 'walk-forward median: fit on ' + F.old + ' older peers, tested on ' + F.neu + ' newer; flat multiple ' + x1(F.terms[0].wf) + '; 5-fold ' + x1(F.best.cv)) +
       card('Range honesty', pctOf(H[0].wf) + ' · ' + pctOf(H[1].wf), 'of newer peers inside the printed 50% · 80% bands; 5-fold ' + pctOf(H[0].cv) + ' · ' + pctOf(H[1].cv)) +
-      card('Token odds, walk-forward', 'Brier ' + O.best.wf.brier.toFixed(3), 'base rate ' + O.terms[0].wf.brier.toFixed(3) + '; AUC ' + O.best.wf.auc.toFixed(2) + ' walk-forward, ' + O.best.cv.auc.toFixed(2) + ' 5-fold') +
+      card('Token odds, walk-forward', 'Brier ' + O.best.wf.brier.toFixed(3), 'base rate ' + O.terms[0].wf.brier.toFixed(3) + '; AUC ' + O.best.wf.auc.toFixed(2) + ' walk\u2011forward, ' + O.best.cv.auc.toFixed(2) + ' 5-fold') +
       card('Terms kept', n(kept(F.terms)) + ' of ' + (n(F.terms) - 1) + ' · ' + n(kept(O.terms)) + ' of ' + (n(O.terms) - 1), 'value · odds: each kept only if it lowers both held-out errors; ' + (fail(F.terms) && fail(O.terms) ? 'the placebos fail' : 'a placebo passed')) +
-      card('Farm now', count((r) => r.plan.verdict === 'Farm') + ' of ' + n(R.rows), 'pay $' + R.hourly + ' an hour after gas and a ' + R.tbill * 100 + '% T-bill from $5,000 or less; ' + count((r) => r.plan.verdict === 'Size up') + ' more with up to $25,000') +
+      card('Farm now', count((r) => r.plan.verdict === 'Farm') + ' of ' + n(R.rows), 'pay $' + R.hourly + ' an hour after gas and a ' + tb() + ' T\u2011bill from $5,000 or less; ' + count((r) => r.plan.verdict === 'Size up') + ' more with up to $25,000') +
       card('Watchlist covered', count((r) => r.watch) + ' / ' + R.watchlist, '+' + (n(R.rows) - R.watchlist) + ' more with no token on record, off the list above ' + FLOOR + ' or under it') + '</div>' + strip;
     if (filtered) return h;
     const aside = (re) => R.aside.filter((x) => re.test(x.reason)).length;
@@ -148,7 +148,8 @@
     for (const v of list) m.set(v, (m.get(v) || 0) + 1);
     return [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
   }
-  const dep = (v) => (v === Infinity ? 'none, under T-bills' : M.usd(v));
+  const dep = (v) => (v === Infinity ? 'none, under T-bills' : M.usd(v)), tb = () => +(R.tbill * 100).toFixed(2) + '%';
+  const cap = (pl) => M.usd(pl.capital) + (pl.need === Infinity ? ' at most, idle funds only' : '');
   const verdictChip = (pl) => '<span class="verdict v' + VERDICTS.indexOf(pl.verdict) + '">' + pl.verdict + '</span><div class="psub nw">' + esc(pl.chain) + (S.chain && S.chain !== pl.chain ? ' (plan chain)' : '') + ', ' + (pl.verdict !== 'Watch' ? M.usd(pl.capital) : pl.need === Infinity ? 'under T-bills' : 'needs ' + M.usd(pl.need)) + '</div>';
   /** The evidence strip: each claim, checked on every load. */
   function evidence(watch) {
@@ -229,10 +230,10 @@
       '<tr><td>TVL in the snapshot</td><td></td><td class="r num">' + money(p.tvl_usd) + '</td></tr>' +
       factor(R.fit.keep[0] ? 'Size curve' : 'Flat multiple', iv.base / p.tvl_usd, 'e<sup>' + b[0].toFixed(2) + '</sup> × TVL' + (R.fit.keep[0] ? '<sup>' + b[1].toFixed(2) + '</sup>' : '') + ', Huber fit on ' + R.fit.n + ' trading peers: what a peer of this size trades at') +
       iv.parts.map((x) => factor(x.name[0].toUpperCase() + x.name.slice(1), x.f, 'a fitted term that passed both held-out tests')).join('') +
-      '<tr><td>= Value if it launches<div class="psub">' + and(kept(R.fit.terms)) + ' kept; ' + and(R.fit.terms.filter((t) => t.kept === false).map((t) => t.name)) + ' failed a held-out test</div></td><td></td><td class="r num">' + money(iv.ifLaunched) + '</td></tr>' +
+      '<tr><td>= Value if it launches<div class="psub">kept: ' + and(kept(R.fit.terms)) + '; the other ' + R.fit.terms.filter((t) => t.kept === false).length + ' terms failed a held\u2011out test</div></td><td></td><td class="r num">' + money(iv.ifLaunched) + '</td></tr>' +
       '<tr><td><b>× token odds = implied value</b><div class="psub">logistic fit on ' + and(kept(R.fit.odds.terms)) + '</div><div class="psub">This protocol: ' + (iv.days === null ? 'no listing date (' + R.fit.odds.noDate[0] + ' of ' + R.fit.odds.noDate[1] + ' undated protocols in the fit record a token)' : iv.days + ' days listed') + ', 7-day ' + (p.change_7d === null ? 'n/a' : (p.change_7d >= 0 ? '+' : '') + p.change_7d.toFixed(2) + '%') + '</div></td><td class="r num">×' + iv.odds.toFixed(3) + '</td><td class="r num"><b>' + money(iv.value) + '</b></td></tr></tbody></table>' +
       '<p class="quiet">' + (cat ? cat.n + ' ' + esc(p.category) + ' peers trade, led by ' + cat.peers.slice(0, 2).map((q) => esc(q.name) + ' at ' + q.multiple.toFixed(2) + '× TVL').join(' and ') : 'No ' + esc(p.category || '') + ' protocol trades yet') + (R.fit.keep[2] ? '; their premium is in the value.' : '; a category premium failed the held-out tests, so they are context, not inputs.') + '</p>' +
-      '<h3>Farm plan</h3><dl class="facts"><div><dt>Farm on</dt><dd>' + esc(pl.chain) + '</dd></div><div><dt>Capital</dt><dd class="num">' + M.usd(pl.capital) + '</dd></div>' +
+      '<h3>Farm plan</h3><dl class="facts"><div><dt>Farm on</dt><dd>' + esc(pl.chain) + '</dd></div><div><dt>Capital</dt><dd class="num">' + cap(pl) + '</dd></div>' +
       '<div><dt>Expected per $1,000</dt><dd class="num">' + M.usd(pl.exp1k) + ' vs ' + M.usd(pl.bill1k) + ' in T-bills</dd></div></dl>' +
       '<p>' + verdictChip(pl).split('<div')[0] + ' ' + esc(pl.why[0].toUpperCase() + pl.why.slice(1)) + '. If it launches at ' + [iv.low, iv.value, iv.high].map((v) => money(iv.ifLaunched * v / iv.value)).join(' / ') + ' (the if-launched value and its middle-half band), the plan nets <b class="num">' + pl.scenarios.map((v) => (v < 0 ? '−' : '') + M.usd(Math.abs(v))).join(' / ') + '</b> after gas, bridging and the T-bill interest given up.</p>' +
       '<h3>Timeline: ' + pl.hold + ' days from the snapshot day</h3><table class="mini plan"><thead><tr><th>When</th><th>Step</th><th class="r">Cash</th><th class="r">Time</th></tr></thead><tbody>' +
@@ -247,8 +248,8 @@
     const rows = [['Rank', (r) => r.rank + ' of ' + R.rows.length], ['Category', (r) => esc(r.p.category || '')], ['TVL', (r) => money(r.p.tvl_usd)], ['7-day TVL', (r) => pct(r.p.change_7d)],
       ['Listed, no token', (r) => age(r.iv.days)], ['If it launches', (r) => money(r.iv.ifLaunched)],
       ['Implied value', (r) => '<b>' + money(r.iv.value) + '</b>'], ['P25–P75 band', (r) => money(r.iv.low) + ' to ' + money(r.iv.high)], ['P10–P90 band', (r) => money(r.iv.low80) + ' to ' + money(r.iv.high80)], ['Token odds', (r) => pctOf(r.iv.odds)],
-      ['Farm verdict', (r) => verdictChip(r.plan).split('<div')[0]], ['Farm on', (r) => esc(r.plan.chain)], ['Capital', (r) => M.usd(r.plan.capital)], ['Gas', (r) => M.usd(r.plan.gas) + ', ' + r.plan.txs + ' transactions'], ['Your time', (r) => Math.round(r.plan.hours * 60) + ' minutes over ' + r.plan.hold + ' days'],
-      ['Expected per $1,000', (r) => M.usd(r.plan.exp1k)], ['T-bill on $1,000', (r) => M.usd(r.plan.bill1k) + ' at ' + R.tbill * 100 + '% for ' + r.plan.hold + ' days'], ['Deposit for $' + R.hourly + ' an hour', (r) => dep(r.plan.need)], ['Break-even deposit', (r) => dep(r.plan.breakEven)]];
+      ['Farm verdict', (r) => verdictChip(r.plan).split('<div')[0]], ['Farm on', (r) => esc(r.plan.chain)], ['Capital', (r) => cap(r.plan)], ['Gas', (r) => M.usd(r.plan.gas) + ', ' + r.plan.txs + ' transactions'], ['Your time', (r) => Math.round(r.plan.hours * 60) + ' minutes over ' + r.plan.hold + ' days'],
+      ['Expected per $1,000', (r) => M.usd(r.plan.exp1k)], ['T-bill on $1,000', (r) => M.usd(r.plan.bill1k) + ' at ' + tb() + ' for ' + r.plan.hold + ' days'], ['Deposit for $' + R.hourly + ' an hour', (r) => dep(r.plan.need)], ['Break-even deposit', (r) => dep(r.plan.breakEven)]];
     const best = list.reduce((b, r) => (r.plan.need < b.plan.need ? r : b));
     return '<h1>Comparing ' + list.length + ' protocols</h1><p class="lede">' + (best.plan.need === Infinity ? 'None of these pays more than T-bills.' : esc(best.p.name) + ' needs the smallest deposit for $' + R.hourly + ' an hour after gas and the T-bill: ' + M.usd(best.plan.need) + ', planned as ' + M.usd(best.plan.capital) + '.') + '</p>' +
       '<div class="sheet"><table class="cmp"><thead><tr><th></th>' + list.map((r) => '<th>' + esc(r.p.name) + (r.watch ? '<span class="tag w">Watchlist</span>' : r.above ? '<span class="tag o">Off list</span>' : '') + '<div class="psub"><button class="link" data-cmp="' + esc(r.p.slug) + '">Remove</button></div></th>').join('') + '</tr></thead><tbody>' +
