@@ -139,7 +139,7 @@
 
   /** Odds terms in order: the brief's three signals, then extras. Age flags an unknown listing day. */
   const ODDS_TERMS = ['TVL', '7-day growth', 'no-token age', 'category', 'chain count', 'placebo noise'];
-  const stem = (name) => name.toLowerCase().split(/[\s.-]+/)[0];
+  const stem = (name) => { const w = name.toLowerCase().split(/\s+/); return w[0] === 'the' ? w[0] + ' ' + w[1] : w[0]; };   // first word (two after "The")
   const oddsRow = (p, days, keep, cx) => { const c = { TVL: [Math.log(p.tvl_usd)], '7-day growth': [growth(p)], 'no-token age': [(days ?? 365) / 365, days === null ? 1 : 0],
     category: [cx.cats[p.category] ?? cx.cats._], 'chain count': [Math.log(Math.max(1, p.chains.length))], 'placebo noise': [noise(p.slug)] }; return [1, ...ODDS_TERMS.flatMap((t, k) => (keep[k] ? c[t] : []))]; };
   const sigmoid = (z) => 1 / (1 + Math.exp(-z));
