@@ -1,5 +1,4 @@
-/* Token Radar page: rebuilds board.json's board with model.js and draws every view from it.
- * State lives in the URL hash, so every view is a link. */
+/* Token Radar page: rebuilds the board with model.js; state lives in the URL hash, so every view is a link. */
 (function () {
   'use strict';
   const M = window.RadarModel;
@@ -50,7 +49,6 @@
   }
   const compared = () => S.cmp.split(',').filter((s) => BY_SLUG.has(s)).slice(0, 4);
   const toggleCmp = (s) => { const c = compared(); set({ cmp: (c.includes(s) ? c.filter((x) => x !== s) : [...c, s].slice(-4)).join(',') }); };
-  /** The rows on screen as CSV, built in memory. */
   function downloadCsv(rows) {
     const head = ['rank', 'slug', 'name', 'category', 'tvl_usd', 'change_7d', 'days_without_token', 'implied_value_usd', 'low_usd', 'high_usd', 'token_odds', 'verdict', 'farm_chain', 'capital_usd', 'expected_per_1k_usd', 'per_hour_usd'];
     const line = (r) => [r.rank, r.p.slug, r.p.name, r.p.category, r.p.tvl_usd, r.p.change_7d, r.iv.days, r.iv.value, r.iv.low, r.iv.high, r.iv.odds.toFixed(3), r.plan.verdict, r.plan.chain, r.plan.capital, r.plan.exp1k.toFixed(2), r.plan.perHour.toFixed(2)]
@@ -62,11 +60,10 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
-  /* Rows after the filters, sorted. */
   const SORTS = {
     rank: (r) => r.rank, name: (r) => r.p.name.toLowerCase(), tvl: (r) => r.p.tvl_usd, change: (r) => (r.p.change_7d === null ? -1e9 : r.p.change_7d),
     days: (r) => (r.iv.days === null ? -1 : r.iv.days), value: (r) => r.iv.value, odds: (r) => r.iv.odds, launch: (r) => r.iv.ifLaunched,
-    per1k: (r) => r.plan.exp1k, verdict: (r) => VERDICTS.indexOf(r.plan.verdict) * 1e6 + r.plan.need, chain: (r) => r.plan.chain.toLowerCase(),
+    per1k: (r) => r.plan.exp1k, cost: (r) => r.plan.cost, verdict: (r) => VERDICTS.indexOf(r.plan.verdict) * 1e6 + r.plan.need, chain: (r) => r.plan.chain.toLowerCase(),
   };
   function matches(r) {
     const q = S.q.trim().toLowerCase();
@@ -133,7 +130,6 @@
         tr(['<td>Rank range</td>', '<td class="r" colspan="3">the middle 90 of 100 bootstrap refits of both fits</td>']),
         'Each band is checked on peers it was built without. On newer peers the 80% band holds ' + pctOf(H[1].wf) + (H[1].wf < 0.72 ? ', fewer than stated, so read each value with its whole range.' : ', close to what it states.')) + '</div>';
   }
-  /* The board view. */
   function th(key, label, cls) {
     const on = S.sort === key;
     return '<th class="' + (cls || '') + '"' + (on ? ' aria-sort="' + (S.dir === 'desc' ? 'descending' : 'ascending') + '"' : '') + '><button data-sort="' + key + '">' + label + (on ? (S.dir === 'desc' ? ' ↓' : ' ↑') : '') + '</button></th>';
@@ -148,7 +144,7 @@
   }
   const dep = (v) => (v === Infinity ? 'none: below T-bill yield' : M.usd(v)), tb = () => +(R.tbill * 100).toFixed(2) + '%';
   const cap = (pl) => M.usd(pl.capital) + (pl.need === Infinity ? ' at most, idle funds only' : pl.need > pl.capital ? ', short of the ' + M.usd(pl.need) + ' needed' : '');
-  const verdictChip = (pl) => '<span class="verdict v' + VERDICTS.indexOf(pl.verdict) + '">' + pl.verdict + '</span><div class="psub nw">' + esc(pl.chain) + (S.chain && S.chain !== pl.chain ? ' (plan chain)' : '') + ', ' + (pl.verdict !== 'Watch' ? M.usd(pl.capital) : pl.need === Infinity ? 'below T-bill yield' : 'needs ' + M.usd(pl.need)) + '</div>';
+  const verdictChip = (pl) => '<span class="verdict v' + VERDICTS.indexOf(pl.verdict) + '">' + pl.verdict + '</span><div class="psub nw">' + esc(pl.chain) + (S.chain && S.chain !== pl.chain ? ' (plan chain)' : '') + ', ' + (pl.verdict !== 'Watch' ? M.usd(pl.capital) + ' nets ' + M.usd(pl.net) : pl.need === Infinity ? 'below T-bill yield' : 'needs ' + M.usd(pl.need)) + '</div>';
   /** The evidence strip: each claim, checked on every load. */
   function evidence(watch) {
     const lens = R.rows.flatMap((r) => r.plan.steps.map((s) => M.stepFull(s).length));
@@ -175,12 +171,12 @@
       '<label class="field">7-day TVL<select id="trend">' + [['all', 'Any'], ['up', 'Growing'], ['down', 'Shrinking']].map(([v, t]) => '<option value="' + v + '"' + (S.trend === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
       '<label class="field">Farm verdict<select id="verdict">' + options(VERDICTS.map((v) => [v, R.rows.filter((r) => r.plan.verdict === v).length]), S.verdict, 'Any verdict') + '</select></label>' +
       '<div class="field">Scope<div class="seg">' + seg('scope', 'all', 'All') + seg('scope', 'watch', 'Watchlist') + seg('scope', 'offlist', 'Off list') + seg('scope', 'early', 'Under ' + FLOOR) + '</div></div></div>';
-    const sortName = { rank: 'rank', name: 'name', tvl: 'TVL', change: '7-day change', days: 'days listed with no token', value: 'implied value', odds: 'token odds', launch: 'value if it launches', per1k: 'expected value per $1k held', verdict: 'farm verdict', chain: 'farm chain' }[S.sort] || 'rank';
+    const sortName = { rank: 'rank', name: 'name', tvl: 'TVL', change: '7-day change', days: 'no-token age', value: 'implied value', odds: 'token odds', launch: 'value if it launches', per1k: 'expected value per $1k held', cost: 'cash the plan spends', verdict: 'farm verdict', chain: 'farm chain' }[S.sort] || 'rank';
     h += '<div class="sheet"><div class="caption"><span>Showing <b class="num">' + rows.length + '</b> of ' + R.rows.length + ', by ' + sortName + (S.dir === 'desc' ? ' ↓' : '') + '; ' + VERDICTS.map((v) => '<b class="num">' + rows.filter((r) => r.plan.verdict === v).length + '</b> ' + v).join(', ') +
       (filtered ? '. <button class="link" data-clear>Clear filters</button>' : '') + '</span><span><label>Users get <input id="share" type="number" min="1" max="50" value="' + esc(S.share) + '">% of launch value</label>; <label>T-bills pay <input id="tbill" type="number" min="0" max="20" value="' + esc(S.tbill) + '">%</label>; <label>your hour is worth $<input id="hour" type="number" min="1" max="500" value="' + esc(S.hour) + '"></label>' +
       (S.share !== DEFAULTS.share || S.hour !== DEFAULTS.hour || S.tbill !== DEFAULTS.tbill ? ' <span class="down">(changed from board.json)</span>' : '') + '</span><button class="btn" data-csv title="Download the rows on screen as CSV">CSV</button></div><table><thead><tr>' + th('rank', 'Rank') + th('name', 'Protocol') + th('tvl', 'TVL', 'r') + th('change', '7d', 'r') + th('days', 'No-token age', 'r hide-s') +
-      th('odds', 'Odds', 'r hide-s') + th('launch', 'If it launches', 'r hide-s') + th('value', 'Implied value, P25–P75') + th('per1k', 'Per $1k', 'r') + th('verdict', 'Farm verdict') + '</tr></thead><tbody>';
-    if (!rows.length) h += '<tr><td colspan="10" class="empty">No protocol matches these filters. <button class="link" data-clear>Clear filters</button> to see all ' + R.rows.length + '.</td></tr>';
+      th('odds', 'Odds', 'r hide-s') + th('launch', 'If it launches', 'r hide-s') + th('value', 'Implied value, P25–P75') + th('per1k', 'Per $1k', 'r') + th('cost', 'Cash, time', 'r hide-s') + th('verdict', 'Farm verdict') + '</tr></thead><tbody>';
+    if (!rows.length) h += '<tr><td colspan="11" class="empty">No protocol matches these filters. <button class="link" data-clear>Clear filters</button> to see all ' + R.rows.length + '.</td></tr>';
     for (const r of rows) {
       const tag = (r.watch ? '<span class="tag w">Watchlist</span>' : r.above ? '<span class="tag o">Off list</span>' : '') + (r.iv.sibling.length ? '<span class="tag s" title="' + esc(r.iv.sibling.join(', ')) + ' records a token: its launch may be that one">Sibling token</span>' : '');
       const lo = logPos(Math.max(VMIN, r.iv.low)) * 100, hi = Math.min(100, logPos(r.iv.high) * 100);
@@ -189,12 +185,11 @@
         '<td class="r num">' + money(r.p.tvl_usd) + '</td><td class="r">' + pct(r.p.change_7d) + '</td><td class="r num hide-s">' + age(r.iv.days) + '</td>' +
         '<td class="r num hide-s">' + pctOf(r.iv.odds) + '</td><td class="r num hide-s">' + money(r.iv.ifLaunched) + '</td>' +
         '<td><div class="value"><div class="track" title="Bar: P25–P75, ' + money(r.iv.low) + ' to ' + money(r.iv.high) + '. P10–P90: ' + money(r.iv.low80) + ' to ' + money(r.iv.high80) + '"><span class="range" style="left:' + lo.toFixed(1) + '%;width:' + Math.max(1, hi - lo).toFixed(1) + '%"></span><span class="fill" style="width:' + (logPos(r.iv.value) * 100).toFixed(1) + '%"></span></div><b class="num">' + money(r.iv.value) + '</b></div><div class="psub num">' + money(r.iv.low) + ' – ' + money(r.iv.high) + '</div></td>' +
-        '<td class="r num">$' + r.plan.exp1k.toFixed(2) + '</td><td>' + verdictChip(r.plan) + '</td></tr>';
+        '<td class="r num">$' + r.plan.exp1k.toFixed(2) + '</td><td class="r num hide-s">' + M.usd(r.plan.cost) + '<div class="psub">' + Math.round(r.plan.hours * 60) + ' min</div></td><td>' + verdictChip(r.plan) + '</td></tr>';
     }
     return h + '</tbody></table></div>';
   }
 
-  /* Live tokens. */
   function simpleTable(cols, rows) {
     return '<div class="sheet"><table><thead><tr>' + cols.map((c) => '<th class="' + (c[2] || '') + '"><span class="th">' + c[0] + '</span></th>').join('') + '</tr></thead><tbody>' +
       (rows.length ? rows.map((r) => '<tr>' + cols.map((c) => '<td class="' + (c[2] || '') + '">' + c[1](r) + '</td>').join('') + '</tr>').join('') : '<tr><td class="empty" colspan="' + cols.length + '">Nothing matches the search.</td></tr>') + '</tbody></table></div>';
@@ -214,7 +209,6 @@
       simpleTable([['Protocol', (x) => '<b>' + esc(x.p.name) + '</b>'], ['Category', (x) => esc(x.p.category || '')], ['TVL', (x) => money(x.p.tvl_usd), 'r num'], ['Reason', (x) => esc(x.reason)]], list);
   }
 
-  /* Detail drawer for one protocol. */
   function renderDrawer(r) {
     const iv = r.iv, pl = r.plan, p = r.p;
     const cat = R.fit.value.byCat[p.category], b = R.fit.value.b;

@@ -300,7 +300,7 @@
     ];
     // Net after gas, bridging and T-bill if it launches, across the band.
     const scenarios = [iv.low, iv.value, iv.high].map((v) => (per1k * capital * v) / iv.value / 1000 - cost - bill);
-    return { family: fam, chain, gasTx, hold, weeks, txs, gas, hours, per1k, exp1k, bill1k, bill, breakEven, need, capital, ev, perHour, verdict, why, steps, scenarios };
+    return { family: fam, chain, gasTx, hold, weeks, txs, gas, cost, net: ev - cost - bill, hours, per1k, exp1k, bill1k, bill, breakEven, need, capital, ev, perHour, verdict, why, steps, scenarios };
   }
 
   /** A step as one board.json string (action, cost, time); stepText caps it at 600 characters. */
